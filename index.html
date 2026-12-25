@@ -656,28 +656,53 @@ async function synthSelect(acc, sy){
 function b64utf8(str){ return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g,function(m,p){return String.fromCharCode("0x"+p);})); }
 // synthPrepare: 实证流程 themeInfo{thm:1}->data.play[]; playInfo{play_id,classify,grp}->data.rule_text[];
 // selectCollection{collection_ids}->data.userHaveCollectionList[]; 拼 synthesizeNow 请求体
+var SYNTH_THEME_VARIANTS=[{thm:1},{thm:2},{thm:0},{thm:"1"},{classify:1},{classify:2},{type:1},{id:1},{thm:1,classify:1},{}];
+var SYNTH_PLAY_VARIANTS=[{play_id:1,classify:1,grp:""},{play_id:1},{id:1}];
+function synthPlaysOf(resp){ var d=resp&&resp.data; return (d&&Array.isArray(d.play))?d.play:[]; }
+function synthHitOf(plays,target){ var hit=null; plays.forEach(function(p){ if(!hit && p.id && String(p.title||p.name||"").indexOf(target)>=0) hit=p; }); return hit; }
+async function synthProbeTheme(acc,token,variant){
+  var body=Object.assign({},variant);
+  if(synthMode.tokenInBody) body.token=token;
+  var resp=await api("POST","/synthesis/themeInfo",body,token,{version:"1.1.3"});
+  if(is401resp(resp)){ token=await forceRelogin(acc); body=Object.assign({},variant); if(synthMode.tokenInBody) body.token=token; resp=await api("POST","/synthesis/themeInfo",body,token,{version:"1.1.3"}); }
+  return {resp:resp,token:token};
+}
 async function synthPrepare(acc, sy){
   if(acc._synthBody) return acc._synthBody;
   if(acc._synthPrepP) return acc._synthPrepP;
   acc._synthPrepP=(async function(){
     var label=maskPhone(acc.phone);
     var token=await ensureToken(acc);
-    var playId=(sy.actId&&String(sy.actId)!=="1")?sy.actId:"", classify=sy.classify||"regular";
+    var playId=(sy.actId&&(String(sy.actId)!=="1"||sy._actIdOk))?sy.actId:"", classify=sy.classify||"regular";
     if(!playId){
-      var hit=null, lastMsg="", counts=[], thms=[1,2,0];
-      for(var ti=0;ti<thms.length && !hit;ti++){
-        var tr=await api("POST","/synthesis/themeInfo",{thm:thms[ti]},token,{version:"1.1.3"});
-        if(is401resp(tr)){ token=await forceRelogin(acc); tr=await api("POST","/synthesis/themeInfo",{thm:thms[ti]},token,{version:"1.1.3"}); }
-        var plays=(tr&&tr.data&&Array.isArray(tr.data.play))?tr.data.play:[];
-        counts.push("thm"+thms[ti]+" play="+plays.length);
-        lastMsg=msgOf(tr);
-        plays.forEach(function(p){ if(!hit && p.id && String(p.title||p.name||"").indexOf(sy.target)>=0) hit=p; });
-        if(hit) log(label+" themeInfo thm="+thms[ti]+" 活动列表"+plays.length+"个："+plays.map(function(p){return p.id+":"+(p.title||p.name||"");}).join(" | ").slice(0,300));
+      var hit=null, lastMsg="", counts=[];
+      for(var ti=0;ti<SYNTH_THEME_VARIANTS.length && !hit;ti++){
+        var variant=SYNTH_THEME_VARIANTS[ti];
+        var prb=await synthProbeTheme(acc,token,variant); token=prb.token;
+        var plays=synthPlaysOf(prb.resp);
+        counts.push(JSON.stringify(variant)+" play="+plays.length);
+        lastMsg=msgOf(prb.resp);
+        hit=synthHitOf(plays,sy.target);
+        if(hit) log(label+" themeInfo "+JSON.stringify(variant)+" 活动列表"+plays.length+"个："+plays.map(function(p){return p.id+":"+(p.title||p.name||"");}).join(" | ").slice(0,300));
+        if(/访问频繁|非法请求/.test(lastMsg)) await sleep(2500);
       }
       var nowMs=Date.now();
-      if(!hit && nowMs-(acc._thmLog||0)>5000){ log(label+" themeInfo轮询中 "+counts.join(" ")+"（play空继续等开启）"); acc._thmLog=nowMs; }
-      if(!hit) throw new Error("themeInfo play未开启/没找到「"+sy.target+"」活动（"+counts.join(" ")+" "+lastMsg+"）");
-      playId=String(hit.id); classify=hit.classify||classify;
+      if(!hit && nowMs-(acc._thmLog||0)>5000){ log(label+" themeInfo扩探测轮询中 "+counts.join(" ")); acc._thmLog=nowMs; }
+      if(hit){
+        playId=String(hit.id); classify=hit.classify||classify;
+      }else{
+        // themeInfo全空: playInfo变体兜底, data含rule_text则活动id=1可用
+        for(var pi=0;pi<SYNTH_PLAY_VARIANTS.length && !playId;pi++){
+          var pv=SYNTH_PLAY_VARIANTS[pi];
+          var pvr=await api("POST","/synthesis/playInfo",pv,token,{version:"1.1.3"});
+          if(is401resp(pvr)){ token=await forceRelogin(acc); pvr=await api("POST","/synthesis/playInfo",pv,token,{version:"1.1.3"}); }
+          var prules=(pvr&&pvr.data&&pvr.data.rule_text)||[];
+          log(label+" playInfo兜底探测 "+JSON.stringify(pv)+" rule_text="+prules.length+" "+msgOf(pvr));
+          if(prules.length){ playId="1"; classify=pv.classify||classify; sy._actIdOk=true; log(label+" playInfo兜底命中: 活动id=1可用 classify="+classify); }
+          if(/访问频繁|非法请求/.test(msgOf(pvr))) await sleep(2500);
+        }
+      }
+      if(!playId) throw new Error("themeInfo扩探测全空/playInfo兜底未命中「"+sy.target+"」（"+counts.join(" ")+" "+lastMsg+"）");
       sy.actId=playId; sy.classify=classify;
       var el=$("synthActId"); if(el) el.value=playId;
       save();
@@ -747,36 +772,54 @@ async function synthWorker(acc, sy, endTs, shared){
 }
 // synthAutoActId: 武装后后台轮询themeInfo提前拿活动ID，不阻塞到点连打
 async function synthFetchActId(acc, sy, endTs){
-  if(sy.actId && String(sy.actId)!=="1"){ log("活动ID已填 "+sy.actId+"，跳过自动获取直接打"); return sy.actId; }
-  if(String(sy.actId)==="1"){ sy.actId=""; state.synth.actId=""; var _el=$("synthActId"); if(_el) _el.value=""; save(); log("已清掉误填的活动ID=1（那是主题id），重新轮询play列表"); }
-  var path=synthMode.capital?"/Synthesis/themeInfo":"/synthesis/themeInfo";
-  log("活动ID为空，轮询 "+path+" thm轮换1/2/0 自动获取play_id（play空就继续等开启）…");
-  var lastLog=0, thms=[1,2,0], thi=0;
+  if(sy.actId && (String(sy.actId)!=="1"||sy._actIdOk)){ log("活动ID已填 "+sy.actId+"，跳过自动获取直接打"); return sy.actId; }
+  if(String(sy.actId)==="1" && !sy._actIdOk){ sy.actId=""; state.synth.actId=""; var _el=$("synthActId"); if(_el) _el.value=""; save(); log("已清掉误填的活动ID=1（那是主题id），扩探测找play_id"); }
+  log("活动ID为空，扩探测轮询 themeInfo参数矩阵+playInfo兜底 自动获取play_id…");
+  var lastLog=0, vi=0;
   while(synthRunning && Date.now()<endTs){
     try{
-      if(sy.actId && String(sy.actId)!=="1") return sy.actId;
-      var thm=thms[thi%thms.length]; thi++;
+      if(sy.actId && (String(sy.actId)!=="1"||sy._actIdOk)) return sy.actId;
       var token=await ensureToken(acc);
-      var body=synthMode.tokenInBody?{thm:thm,token:token}:{thm:thm};
-      var resp=await api(synthMode.method,path,body,token,{version:"1.1.3"});
-      if(is401resp(resp)){ token=await forceRelogin(acc); if(synthMode.tokenInBody) body={thm:thm,token:token}; resp=await api(synthMode.method,path,body,token,{version:"1.1.3"}); }
-      var d=resp&&resp.data, m=msgOf(resp);
-      var plays=(d&&Array.isArray(d.play))?d.play:[];
-      var hit=null;
-      plays.forEach(function(p){ if(!hit && p.id && String(p.title||p.name||"").indexOf(sy.target)>=0) hit=p; });
-      var nowMs=Date.now();
-      if(nowMs-lastLog>5000){ log(path+" thm="+thm+" play="+plays.length+(plays.length?("："+plays.map(function(p){return p.id+":"+(p.title||p.name||"");}).join(" | ").slice(0,200)):"（空，继续轮询等开启）")); lastLog=nowMs; }
-      if(hit){
-        var id=String(hit.id);
-        sy.actId=id; sy.classify=hit.classify||sy.classify; state.synth.actId=id; state.synth.classify=sy.classify;
-        $("synthActId").value=id; save();
-        log("自动获取合成活动play_id="+id+"（thm="+thm+" 标题匹配「"+sy.target+"」），已填入保存");
-        return id;
+      if(vi<SYNTH_THEME_VARIANTS.length){
+        var variant=SYNTH_THEME_VARIANTS[vi]; vi++;
+        var prb=await synthProbeTheme(acc,token,variant);
+        var plays=synthPlaysOf(prb.resp), m=msgOf(prb.resp);
+        var hit=synthHitOf(plays,sy.target);
+        var nowMs=Date.now();
+        if(nowMs-lastLog>5000){ log("themeInfo探测 "+JSON.stringify(variant)+" play="+plays.length+(plays.length?("："+plays.map(function(p){return p.id+":"+(p.title||p.name||"");}).join(" | ").slice(0,200)):"（空）")); lastLog=nowMs; }
+        if(hit){
+          var id=String(hit.id);
+          sy.actId=id; sy.classify=hit.classify||sy.classify; state.synth.actId=id; state.synth.classify=sy.classify;
+          $("synthActId").value=id; save();
+          log("扩探测命中合成活动play_id="+id+"（"+JSON.stringify(variant)+" 标题匹配「"+sy.target+"」），已填入保存");
+          synthPrepare(acc,sy).catch(function(e){log("拿到ID后准备未成："+e.message);});
+          return id;
+        }
+        await sleep(/访问频繁|非法请求/.test(m) ? 2500 : 1000);
+      }else{
+        // themeInfo一轮全空 -> playInfo兜底
+        for(var pi=0;pi<SYNTH_PLAY_VARIANTS.length;pi++){
+          if(!synthRunning || Date.now()>=endTs) break;
+          var pv=SYNTH_PLAY_VARIANTS[pi];
+          token=await ensureToken(acc);
+          var pvr=await api("POST","/synthesis/playInfo",pv,token,{version:"1.1.3"});
+          if(is401resp(pvr)){ token=await forceRelogin(acc); pvr=await api("POST","/synthesis/playInfo",pv,token,{version:"1.1.3"}); }
+          var prules=(pvr&&pvr.data&&pvr.data.rule_text)||[];
+          log("playInfo兜底探测 "+JSON.stringify(pv)+" rule_text="+prules.length+" "+msgOf(pvr));
+          if(prules.length){
+            sy.actId="1"; sy._actIdOk=true; sy.classify=pv.classify||sy.classify; state.synth.actId="1"; state.synth.classify=sy.classify;
+            $("synthActId").value="1"; save();
+            log("playInfo兜底命中: 活动id=1可用 classify="+sy.classify+"，已填入保存");
+            synthPrepare(acc,sy).catch(function(e){log("拿到ID后准备未成："+e.message);});
+            return "1";
+          }
+          await sleep(/访问频繁|非法请求/.test(msgOf(pvr)) ? 2500 : 1000);
+        }
+        vi=0; // 下一轮扩探测
       }
-      await sleep(/访问频繁|非法请求/.test(m) ? 2500 : 1000);
     }catch(e){
       var nowMs2=Date.now();
-      if(nowMs2-lastLog>5000){ log("获取活动ID失败："+e.message+"（继续轮询）"); lastLog=nowMs2; }
+      if(nowMs2-lastLog>5000){ log("扩探测获取活动ID失败："+e.message+"（继续轮询）"); lastLog=nowMs2; }
       await sleep(/访问频繁|非法请求/.test(e.message) ? 2500 : 500);
     }
   }
