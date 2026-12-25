@@ -112,8 +112,8 @@ button:disabled{opacity:.45}
 <input id="synthStart" type="time" value="21:00">
 <input id="synthEnd" type="time" value="21:30">
 </div>
-<input id="synthPath" placeholder="合成接口路径（推断，可改）" value="/activity/synthesis">
-<p class="tip warn">合成接口不在网页包里（只在App），默认路径是同模板推断，未实测。先点查活动看日志，接口不对可现场改路径。服务端提示原样进日志。</p>
+<input id="synthPath" placeholder="合成接口路径（推断，可改）" value="/synthesis/synthesizeNow">
+<p class="tip warn">合成接口同模板确认：查活动走 /synthesis/themeInfo，合成走 /synthesis/synthesizeNow。先点查活动自动填活动ID，服务端提示原样进日志。</p>
 <div id="synthCountdown" style="font-size:18px;font-weight:700;padding:6px 0"></div>
 <button id="btnSynthCheck" class="ghost" style="width:100%">查活动（找活动ID）</button>
 <div class="row" style="margin-top:8px">
@@ -151,11 +151,11 @@ function load(){
         if(w.price === undefined) return {name:w.name, price:(w.maxPrice===null||w.maxPrice===undefined?10:w.maxPrice), num:10};
         return w;
       });
-      if(!s.synth) s.synth={actId:"",target:"精灵宝贝",material:"小羊&好友重逢",per:10,num:1,start:"21:00",end:"21:30",path:"/activity/synthesis"};
+      if(!s.synth) s.synth={actId:"",target:"精灵宝贝",material:"小羊&好友重逢",per:10,num:1,start:"21:00",end:"21:30",path:"/synthesis/synthesizeNow"};
       return s;
     }
   }catch(e){}
-  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:"", autoPay:false, payPwd:"", relayUrl:"", relayKey:"", synth:{actId:"",target:"精灵宝贝",material:"小羊&好友重逢",per:10,num:1,start:"21:00",end:"21:30",path:"/activity/synthesis"}};
+  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:"", autoPay:false, payPwd:"", relayUrl:"", relayKey:"", synth:{actId:"",target:"精灵宝贝",material:"小羊&好友重逢",per:10,num:1,start:"21:00",end:"21:30",path:"/synthesis/synthesizeNow"}};
 }
 function save(){
   state.spts = document.getElementById("sptInput").value.trim();
@@ -169,7 +169,7 @@ function save(){
     state.synth={actId:$("synthActId").value.trim(),target:$("synthTarget").value.trim(),
       material:$("synthMaterial").value.trim(),per:parseInt($("synthPer").value,10)||10,
       num:parseInt($("synthNum").value,10)||1,start:$("synthStart").value||"21:00",
-      end:$("synthEnd").value||"21:30",path:$("synthPath").value.trim()||"/activity/synthesis"};
+      end:$("synthEnd").value||"21:30",path:$("synthPath").value.trim()||"/synthesis/synthesizeNow"};
   }
   localStorage.setItem(LS_KEY, JSON.stringify(state));
 }
@@ -461,7 +461,7 @@ function render(){
   $("synthActId").value=sy.actId||""; $("synthTarget").value=sy.target||"精灵宝贝";
   $("synthMaterial").value=sy.material||"小羊&好友重逢"; $("synthPer").value=sy.per||10;
   $("synthNum").value=sy.num||1; $("synthStart").value=sy.start||"21:00";
-  $("synthEnd").value=sy.end||"21:30"; $("synthPath").value=sy.path||"/activity/synthesis";
+  $("synthEnd").value=sy.end||"21:30"; $("synthPath").value=sy.path||"/synthesis/synthesizeNow";
   var al = $("accList"); al.innerHTML = "";
   state.accounts.forEach(function(acc, idx){
     var card = document.createElement("div"); card.className = "card";
@@ -554,12 +554,29 @@ async function synthCheck(){
   if(!accs.length){ log("查活动：没有启用的账号，先添加账号"); return; }
   try{
     var token=await ensureToken(accs[0]);
-    log("查活动：POST /activity/accessNewActivities …");
-    var resp=await api("POST","/activity/accessNewActivities",{},token);
-    log("活动列表返回："+JSON.stringify(resp).slice(0,900));
-    var txt=JSON.stringify(resp);
-    if(txt.indexOf(state.synth.target)>=0) log("活动列表里找到「"+state.synth.target+"」，把对应id填到合成活动ID");
-    else log("活动列表里没直接看到「"+state.synth.target+"」，看上面原始返回找id，或活动ID留空直接打");
+    var paths=["/synthesis/themeInfo","/synthesis/playInfo","/synthesis/material"];
+    for(var pi=0;pi<paths.length;pi++){
+      log("查活动：POST "+paths[pi]+" …");
+      var resp=await api("POST",paths[pi],{},token);
+      log(paths[pi]+" 返回："+JSON.stringify(resp).slice(0,900));
+      var d=resp&&resp.data;
+      var cand=null;
+      function scan(o){
+        if(!o||typeof o!=="object"||cand) return;
+        if(Array.isArray(o)){ o.forEach(scan); return; }
+        var nm=o.name||o.title||o.theme_name||o.target_name||"";
+        if(String(nm).indexOf(state.synth.target)>=0 && (o.id||o.theme_id||o.activity_id)) cand=o;
+        Object.keys(o).forEach(function(k){ scan(o[k]); });
+      }
+      scan(d);
+      if(cand){
+        var id=cand.id||cand.theme_id||cand.activity_id;
+        $("synthActId").value=id; save();
+        log("找到合成活动「"+state.synth.target+"」ID="+id+"，已自动填入");
+        return;
+      }
+    }
+    log("三个合成接口都没直接看到「"+state.synth.target+"」，看上面原始返回找id填入，或活动ID留空直接打");
   }catch(e){ log("查活动失败："+e.message); }
 }
 async function synthWorker(acc, sy, endTs, shared){
@@ -568,7 +585,7 @@ async function synthWorker(acc, sy, endTs, shared){
     try{
       var token=await ensureToken(acc);
       var body={num:sy.num, count:sy.num, target_name:sy.target, material_name:sy.material};
-      if(sy.actId){ body.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); body.id=body.activity_id; }
+      if(sy.actId){ body.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); body.id=body.activity_id; body.theme_id=body.activity_id; }
       var resp=await api("POST", sy.path, body, token);
       if(ok(resp)){
         shared.done=true;
