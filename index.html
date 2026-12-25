@@ -1,1 +1,456 @@
-<!doctype html><meta charset=utf-8><title>数字起源市场抢单</title><p>页面准备中…</p>
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>数字起源市场抢单</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f6fb;color:#1e2630;padding-bottom:96px}
+header{background:linear-gradient(135deg,#1450c8,#2b7fff);color:#fff;padding:16px}
+header h1{margin:0;font-size:20px}
+header p{margin:6px 0 0;font-size:13px;opacity:.92;line-height:1.5}
+section{background:#fff;margin:12px;border-radius:14px;padding:14px;box-shadow:0 1px 4px rgba(20,40,90,.08)}
+section h2{margin:0 0 10px;font-size:16px}
+input,select{width:100%;padding:12px;border:1px solid #d5dbe8;border-radius:10px;font-size:16px;margin:0 0 10px;background:#fff}
+.row{display:flex;gap:8px}.row>*{flex:1}
+button{border:0;border-radius:10px;padding:12px 10px;font-size:15px;background:#1450c8;color:#fff;cursor:pointer}
+button.ghost{background:#eef2fb;color:#1450c8}
+button.danger{background:#fdecec;color:#c81e1e}
+button:disabled{opacity:.45}
+.card{border:1px solid #e3e8f2;border-radius:12px;padding:10px;margin:0 0 10px}
+.card .top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.card .name{font-weight:600;font-size:15px;word-break:break-all}
+.card .sub{font-size:13px;color:#5b6b82;margin-top:4px;line-height:1.6}
+.card .ops{display:flex;gap:8px;margin-top:8px}.card .ops button{flex:1;padding:9px}
+.badge{display:inline-block;background:#eef2fb;color:#1450c8;border-radius:999px;padding:2px 8px;font-size:12px;margin-right:4px}
+.switch{position:relative;width:48px;height:28px;flex:0 0 48px}
+.switch input{opacity:0;width:100%;height:100%;margin:0;position:absolute;z-index:2}
+.switch i{position:absolute;inset:0;background:#cbd5e1;border-radius:999px;transition:.2s}
+.switch i:after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;background:#fff;border-radius:50%;transition:.2s}
+.switch input:checked+i{background:#16a34a}.switch input:checked+i:after{left:23px}
+#payBox{display:none;background:#fff7e6;border:2px solid #f59e0b}
+#payBox .big{font-size:18px;font-weight:700;line-height:1.5;word-break:break-all}
+#payBox a{display:block;text-align:center;background:#f59e0b;color:#fff;text-decoration:none;font-size:18px;font-weight:700;padding:16px;border-radius:12px;margin-top:10px}
+#log{background:#0b1220;color:#4ade80;border-radius:12px;padding:12px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.7;height:260px;overflow-y:auto;white-space:pre-wrap;word-break:break-all}
+.tip{font-size:13px;color:#5b6b82;line-height:1.7}
+.warn{color:#b45309}
+.bottombar{position:fixed;left:0;right:0;bottom:0;background:#fff;padding:12px;box-shadow:0 -2px 12px rgba(20,40,90,.14);display:flex;gap:10px}
+.bottombar button{flex:1;padding:16px;font-size:18px;font-weight:700;border-radius:14px}
+#btnStop{background:#dc2626}
+</style>
+</head>
+<body>
+<header>
+<h1>数字起源市场抢单</h1>
+<p>《小羊&amp;好友重逢》18:00 开启寄售，限价 10 元。账号密码登录，抢到立即取汇付支付链接并微信推送。密码只存本机浏览器。</p>
+</header>
+
+<section id="payBox">
+<h2>抢到了，马上付款</h2>
+<div class="big" id="payText"></div>
+<a id="payLink" href="#" target="_blank" rel="noopener">打开汇付支付链接付款</a>
+<p class="tip">未支付算锁单，尽快付完。链接也已微信推送。</p>
+</section>
+
+<section>
+<h2>1. 账号</h2>
+<input id="accPhone" type="tel" inputmode="numeric" placeholder="手机号">
+<input id="accPwd" type="password" placeholder="登录密码">
+<button id="btnAddAcc" style="width:100%">添加账号</button>
+<div id="accList" style="margin-top:12px"></div>
+<p class="tip">每号先点「测登录」确认登录成功、汇付已开通、已实名。汇付提前充值。</p>
+</section>
+
+<section>
+<h2>2. 盯单</h2>
+<input id="watchName" placeholder="藏品名（与市场页一字不差）" value="小羊&好友重逢">
+<div class="row">
+<input id="watchPrice" type="number" inputmode="decimal" placeholder="最高价（空=不限）" value="10">
+<input id="watchCount" type="number" inputmode="numeric" placeholder="每号抢几个" value="1">
+</div>
+<select id="watchMode">
+<option value="specific">指定单（抢最便宜未锁单）</option>
+<option value="fast">快捷单（服务器自动匹配）</option>
+</select>
+<button id="btnAddWatch" style="width:100%">添加盯单</button>
+<div id="watchList" style="margin-top:12px"></div>
+</section>
+
+<section>
+<h2>3. 微信推送</h2>
+<input id="sptInput" placeholder="WxPusher SPT（双微信逗号隔开）">
+<button id="btnTestPush" class="ghost" style="width:100%">测试推送</button>
+</section>
+
+<section>
+<h2>日志</h2>
+<div id="log"></div>
+<p class="tip warn">抢单时保持页面前台、别锁屏、关 VPN。频繁锁单会阶梯禁购、可能封号。若日志报 Failed to fetch 或 CORS，说明浏览器直连被拦，改用 PC 版抢。</p>
+</section>
+
+<div class="bottombar">
+<button id="btnStart">开始抢购</button>
+<button id="btnStop" disabled>停止</button>
+</div>
+
+<script>
+"use strict";
+var API = "https://api.izenart.cn/api";
+var LS_KEY = "izenart_market_v1";
+var state = load();
+var running = false;
+var wakeLock = null;
+var goodsCache = {};
+var sliderCache = {at:0, data:null};
+
+function load(){
+  try{
+    var s = JSON.parse(localStorage.getItem(LS_KEY) || "null");
+    if(s && s.accounts && s.watches) return s;
+  }catch(e){}
+  return {accounts:[], watches:[{name:"小羊&好友重逢", maxPrice:10, count:1, mode:"specific"}], spts:""};
+}
+function save(){
+  state.spts = document.getElementById("sptInput").value.trim();
+  localStorage.setItem(LS_KEY, JSON.stringify(state));
+}
+function $(id){ return document.getElementById(id); }
+function maskPhone(p){ p = String(p||""); return p.length >= 7 ? p.slice(0,3)+"****"+p.slice(-4) : p; }
+function now(){ var d=new Date(); function z(n){return (n<10?"0":"")+n;} return z(d.getHours())+":"+z(d.getMinutes())+":"+z(d.getSeconds()); }
+function log(msg){
+  var el = $("log");
+  el.textContent += "["+now()+"] "+msg+"\n";
+  el.scrollTop = el.scrollHeight;
+}
+function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+
+async function api(method, path, body, token){
+  var headers = {"Content-Type":"application/json"};
+  if(token) headers["token"] = token;
+  var opt = {method:method, headers:headers};
+  if(method !== "GET" && body !== undefined) opt.body = JSON.stringify(body || {});
+  var resp;
+  try{ resp = await fetch(API + path, opt); }
+  catch(e){ throw new Error("网络失败 "+path+"："+e.message+"（关VPN再试；若一直失败可能是CORS拦截，改用PC版）"); }
+  var text = await resp.text();
+  var data;
+  try{ data = JSON.parse(text); }
+  catch(e){ throw new Error("接口返回非JSON "+path+" HTTP "+resp.status+"："+text.slice(0,120)); }
+  return data;
+}
+function ok(resp){ return resp && Number(resp.code) === 1; }
+function msgOf(resp){ return (resp && (resp.msg || resp.message)) || JSON.stringify(resp).slice(0,160); }
+
+async function login(acc){
+  var resp = await api("POST", "/user/login", {account:acc.phone, password:acc.password});
+  if(!ok(resp)) throw new Error("登录失败："+msgOf(resp));
+  var token = resp.data && resp.data.userinfo && resp.data.userinfo.token;
+  if(!token) throw new Error("登录返回无token："+JSON.stringify(resp).slice(0,160));
+  return token;
+}
+function huifuStatus(info){
+  if(!info || typeof info !== "object") return "汇付状态未知";
+  if(info.huifu_account) return "汇付已开通";
+  var lists = [info.wallets, info.wallet_list, info.pay_list, info.payment_list, info.wallets_list];
+  for(var i=0;i<lists.length;i++){
+    var arr = lists[i];
+    if(Array.isArray(arr)){
+      for(var j=0;j<arr.length;j++){
+        var w = arr[j] || {};
+        var isHuifu = String(w.pay_way||w.value||"").toLowerCase() === "huifu" || /汇付/.test(w.name||"");
+        if(isHuifu) return Number(w.status) === 3 ? "汇付已开通" : "汇付未开通(status="+w.status+")";
+      }
+    }
+  }
+  if("huifu_account" in info) return "汇付未开通";
+  return "汇付状态未知（字段未确认，不拦截）";
+}
+async function testLogin(idx){
+  var acc = state.accounts[idx];
+  log(maskPhone(acc.phone)+" 测登录中…");
+  try{
+    var token = await login(acc);
+    var resp = await api("GET", "/user/getUserInfo", null, token);
+    var info = (resp && resp.data) || {};
+    if(info.userinfo) info = info.userinfo;
+    var real = info.real_name_authentication;
+    log(maskPhone(acc.phone)+" 登录成功；"+huifuStatus(info)+(real===undefined?"":"；实名="+(Number(real)===1?"已实名":real)));
+  }catch(e){ log(maskPhone(acc.phone)+" "+e.message); }
+}
+
+async function resolveGoods(name, token){
+  if(goodsCache[name]) return goodsCache[name];
+  for(var page=1; page<=10; page++){
+    var resp = await api("POST", "/market/market/getMarketList",
+      {goods_type:2, page:page, list_rows:50}, token);
+    if(!ok(resp)) throw new Error("市场列表失败："+msgOf(resp));
+    var list = (resp.data && (resp.data.list || resp.data.data)) || [];
+    if(!Array.isArray(list) || !list.length) break;
+    for(var i=0;i<list.length;i++){
+      var g = list[i];
+      var gname = g.name || g.goods_name || g.title || "";
+      if(gname === name){
+        var found = {id:g.id || g.goods_id, key:g.key || "", name:gname,
+                     floor:g.min_price !== undefined ? g.min_price : g.price};
+        goodsCache[name] = found;
+        return found;
+      }
+    }
+    if(list.length < 50) break;
+  }
+  throw new Error("市场里没找到藏品「"+name+"」，核对名字是否与市场页一字不差（寄售开启后才可能上架）");
+}
+async function goodsKey(goods, token){
+  if(goods.key) return goods.key;
+  var resp = await api("POST", "/market/market/marketGoodsDetail", {id:goods.id, type:2}, token);
+  if(ok(resp) && resp.data && resp.data.key){ goods.key = resp.data.key; return goods.key; }
+  return "";
+}
+async function listings(goods, token){
+  var resp = await api("POST", "/market/market/getMarketGoodsListByGoodsId",
+    {id:goods.id, type:2, page:1, sort:"price", order:"asc"}, token);
+  if(!ok(resp)) throw new Error("挂单列表失败："+msgOf(resp));
+  var list = (resp.data && (resp.data.list || resp.data.data)) || [];
+  return Array.isArray(list) ? list : [];
+}
+function priceOf(item){
+  var p = parseFloat(item.price !== undefined ? item.price : item.sale_price);
+  return isNaN(p) ? Infinity : p;
+}
+async function checkPrice(idx){
+  var w = state.watches[idx];
+  var acc = state.accounts.filter(function(a){return a.enabled;})[0] || state.accounts[0];
+  if(!acc){ log("先添加账号再看价（挂单需登录）"); return; }
+  log("查「"+w.name+"」当前价…");
+  try{
+    var token = await login(acc);
+    var goods = await resolveGoods(w.name, token);
+    var list = await listings(goods, token);
+    var free = list.filter(function(x){ return Number(x.status) === 1; })
+                   .sort(function(a,b){ return priceOf(a)-priceOf(b); });
+    if(free.length) log("「"+w.name+"」最便宜未锁 ¥"+priceOf(free[0])+" 编号"+(free[0].collection_code||"-")+"，未锁共"+free.length+"单");
+    else log("「"+w.name+"」暂无未锁单（挂单共"+list.length+"，可能还没开寄售或全被锁）");
+  }catch(e){ log(e.message); }
+}
+async function wxPush(content, url){
+  var spts = $("sptInput").value.split(/[,，\s]+/).filter(Boolean);
+  if(!spts.length){ log("未填WxPusher SPT，跳过微信推送"); return; }
+  var safe = content.replace(/\//g, " ");
+  for(var i=0;i<spts.length;i++){
+    var u = "https://wxpusher.zjiecode.com/api/send/message/" + spts[i] + "/" +
+            encodeURIComponent(safe) + (url ? "?url=" + encodeURIComponent(url) : "");
+    try{
+      var r = await fetch(u);
+      var j = await r.json().catch(function(){ return {}; });
+      log("微信推送"+(i+1)+"："+(Number(j.code)===1000 ? "成功 code 1000" : "返回 "+JSON.stringify(j).slice(0,120)));
+    }catch(e){ log("微信推送"+(i+1)+"失败："+e.message); }
+  }
+}
+async function sliderCheck(mode, token){
+  var nowMs = Date.now();
+  if(!sliderCache.data || nowMs - sliderCache.at > 5000){
+    var resp = await api("POST", "/index/getConfigV2",
+      {key:"fastOrder_check,normal_check"}, token);
+    sliderCache = {at:nowMs, data:(resp && resp.data) || {}};
+  }
+  var key = mode === "fast" ? "fastOrder_check" : "normal_check";
+  var v = sliderCache.data[key];
+  if(v && typeof v === "object") v = v.value;
+  return String(v) === "1";
+}
+function extractPay(resp){
+  var d = (resp && resp.data) || {};
+  if(d.balancePay) return "BALANCE_PAID";
+  return d.redirect_url || (d.info && d.info.redirect_url) ||
+         (d.pay && (d.pay.pay_url || d.pay.url)) || "";
+}
+async function doPay(order, token){
+  var body = {order_id:order.order_id, order_number:order.order_sn, pay_way:"huifu",
+              pay_type:4, order_type:2, pay_scene:"H5",
+              returnurl:btoa("/pages/order/payReslut/index"), pay_password:null};
+  var resp = await api("POST", "/order/pay/doPay", body, token);
+  if(!ok(resp)) throw new Error("doPay失败："+msgOf(resp));
+  return extractPay(resp);
+}
+async function placeOrder(w, goods, item, token){
+  if(await sliderCheck(w.mode, token))
+    throw new Error("SLIDER_ON");
+  var resp;
+  if(w.mode === "fast"){
+    var key = await goodsKey(goods, token);
+    resp = await api("POST", "/order/pay/fastOrderNew",
+      {goods_id:goods.id, key:key, pay_way:"huifu"}, token);
+  }else{
+    resp = await api("POST", "/order/pay/CreateMarketOrder",
+      {market_goods_id:item.id, pay_way:"huifu", pay_type:4}, token);
+    if(!ok(resp) && Number(resp.code) !== 401 && /pay/i.test(resp.msg||"")){
+      log("指定单数字pay_type被拒（"+msgOf(resp)+"），重试字符串版一次");
+      resp = await api("POST", "/order/pay/CreateMarketOrder",
+        {market_goods_id:item.id, pay_way:"huifu", pay_type:"4"}, token);
+    }
+  }
+  if(!ok(resp)) throw new Error("下单失败："+msgOf(resp));
+  var d = resp.data || {};
+  if(!d.order_sn && !d.order_id) throw new Error("下单返回无订单号："+JSON.stringify(resp).slice(0,160));
+  return d;
+}
+async function onSuccess(acc, w, item, price, order, payUrl){
+  var code = (item && item.collection_code) || "-";
+  if(payUrl === "BALANCE_PAID"){
+    $("payText").textContent = w.name+" ¥"+price+" 编号"+code+" 汇付余额已直接扣款，无需再付";
+    $("payLink").style.display = "none";
+    $("payBox").style.display = "block";
+    log("抢到并余额扣款："+w.name+" ¥"+price+" 订单"+(order.order_sn||order.order_id));
+    await wxPush("捡漏已余额支付 · "+w.name+" ¥"+price+" · 数字起源\n账号 "+maskPhone(acc.phone)+
+                 "\n编号 "+code+"\n订单 "+(order.order_sn||order.order_id)+"\n时间 "+now(), "");
+    return;
+  }
+  $("payText").textContent = w.name+" ¥"+price+" 编号"+code;
+  var a = $("payLink");
+  a.href = payUrl; a.style.display = "block";
+  $("payBox").style.display = "block";
+  log("抢到！"+w.name+" ¥"+price+" 支付链接："+payUrl);
+  await wxPush("捡漏支付链接 · "+w.name+" ¥"+price+" · 数字起源\n账号 "+maskPhone(acc.phone)+
+               "\n编号 "+code+"\n订单 "+(order.order_sn||order.order_id)+"\n时间 "+now()+
+               "\n点开马上付款", payUrl);
+}
+async function runAccount(acc){
+  var label = maskPhone(acc.phone);
+  var token;
+  try{ token = await login(acc); log(label+" 登录成功，开始盯单"); }
+  catch(e){ log(label+" "+e.message); return; }
+  var bought = {};
+  var reloginUsed = false;
+  while(running){
+    var allDone = true;
+    for(var wi=0; wi<state.watches.length && running; wi++){
+      var w = state.watches[wi];
+      if((bought[wi]||0) >= w.count) continue;
+      allDone = false;
+      try{
+        var goods = await resolveGoods(w.name, token);
+        var list = await listings(goods, token);
+        var free = list.filter(function(x){ return Number(x.status) === 1; })
+                       .sort(function(a,b){ return priceOf(a)-priceOf(b); });
+        var target = null;
+        for(var i=0;i<free.length;i++){
+          if(w.maxPrice === null || priceOf(free[i]) <= w.maxPrice){ target = free[i]; break; }
+        }
+        if(!target && w.mode !== "fast") continue;
+        var price = target ? priceOf(target) : (w.maxPrice || 0);
+        if(w.mode === "fast" && !target) continue;
+        log(label+" 发现「"+w.name+"」¥"+price+" 编号"+((target&&target.collection_code)||"-")+"，下单中…");
+        var order = await placeOrder(w, goods, target, token);
+        var payUrl = await doPay(order, token);
+        if(!payUrl) throw new Error("doPay未返回支付链接，订单"+(order.order_sn||order.order_id)+"，去App订单里付");
+        bought[wi] = (bought[wi]||0) + 1;
+        await onSuccess(acc, w, target, price, order, payUrl);
+      }catch(e){
+        if(e.message === "SLIDER_ON"){
+          log(label+" 滑块校验已开启，停手报警，不硬闯");
+          running = false; syncButtons(); return;
+        }
+        if(/401|请先登录|登录过期/.test(e.message) && !reloginUsed){
+          reloginUsed = true;
+          log(label+" 登录过期，自动重登一次");
+          try{ token = await login(acc); }catch(e2){ log(label+" 重登失败："+e2.message); return; }
+          continue;
+        }
+        log(label+" "+e.message);
+        await sleep(1000);
+      }
+    }
+    if(allDone){ log(label+" 盯单已抢满，该号停止"); return; }
+    await sleep(1000);
+  }
+}
+function syncButtons(){
+  $("btnStart").disabled = running;
+  $("btnStop").disabled = !running;
+  $("btnStart").textContent = running ? "抢购中…" : "开始抢购";
+}
+async function startAll(){
+  save();
+  var accs = state.accounts.filter(function(a){ return a.enabled; });
+  if(!accs.length){ log("没有启用的账号，先添加账号"); return; }
+  if(!state.watches.length){ log("没有盯单，先添加盯单"); return; }
+  running = true; syncButtons();
+  try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
+  log("开始抢购："+accs.length+"个号，盯单"+state.watches.length+"条，每号每1秒轮询");
+  await Promise.all(accs.map(runAccount));
+  running = false; syncButtons();
+  try{ if(wakeLock) await wakeLock.release(); }catch(e){}
+  log("抢购已停止");
+}
+
+function render(){
+  $("sptInput").value = state.spts || "";
+  var al = $("accList"); al.innerHTML = "";
+  state.accounts.forEach(function(acc, idx){
+    var card = document.createElement("div"); card.className = "card";
+    var top = document.createElement("div"); top.className = "top";
+    var nm = document.createElement("div"); nm.className = "name"; nm.textContent = maskPhone(acc.phone);
+    var sw = document.createElement("label"); sw.className = "switch";
+    var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!acc.enabled;
+    cb.onchange = function(){ acc.enabled = cb.checked; save(); };
+    var ii = document.createElement("i"); sw.appendChild(cb); sw.appendChild(ii);
+    top.appendChild(nm); top.appendChild(sw); card.appendChild(top);
+    var ops = document.createElement("div"); ops.className = "ops";
+    var b1 = document.createElement("button"); b1.className = "ghost"; b1.textContent = "测登录";
+    b1.onclick = function(){ testLogin(idx); };
+    var b2 = document.createElement("button"); b2.className = "danger"; b2.textContent = "删除";
+    b2.onclick = function(){ state.accounts.splice(idx,1); save(); render(); };
+    ops.appendChild(b1); ops.appendChild(b2); card.appendChild(ops);
+    al.appendChild(card);
+  });
+  if(!state.accounts.length) al.innerHTML = '<p class="tip">暂无账号</p>';
+  var wl = $("watchList"); wl.innerHTML = "";
+  state.watches.forEach(function(w, idx){
+    var card = document.createElement("div"); card.className = "card";
+    var nm = document.createElement("div"); nm.className = "name"; nm.textContent = w.name;
+    card.appendChild(nm);
+    var sub = document.createElement("div"); sub.className = "sub";
+    sub.innerHTML = '<span class="badge">'+(w.maxPrice===null?"不限价":"最高¥"+w.maxPrice)+
+      '</span><span class="badge">每号'+w.count+'个</span><span class="badge">'+
+      (w.mode==="fast"?"快捷单":"指定单")+"</span>";
+    card.appendChild(sub);
+    var ops = document.createElement("div"); ops.className = "ops";
+    var b1 = document.createElement("button"); b1.className = "ghost"; b1.textContent = "看当前价";
+    b1.onclick = function(){ checkPrice(idx); };
+    var b2 = document.createElement("button"); b2.className = "danger"; b2.textContent = "删除";
+    b2.onclick = function(){ state.watches.splice(idx,1); save(); render(); };
+    ops.appendChild(b1); ops.appendChild(b2); card.appendChild(ops);
+    wl.appendChild(card);
+  });
+  if(!state.watches.length) wl.innerHTML = '<p class="tip">暂无盯单</p>';
+}
+$("btnAddAcc").onclick = function(){
+  var phone = $("accPhone").value.trim(), pwd = $("accPwd").value;
+  if(!/^1[3-9]\d{9}$/.test(phone)){ log("手机号格式不对"); return; }
+  if(!pwd){ log("填登录密码"); return; }
+  state.accounts.push({phone:phone, password:pwd, enabled:true});
+  $("accPhone").value = ""; $("accPwd").value = "";
+  save(); render(); log("已添加账号 "+maskPhone(phone)+"，点测登录确认");
+};
+$("btnAddWatch").onclick = function(){
+  var name = $("watchName").value.trim();
+  if(!name){ log("填藏品名"); return; }
+  var p = $("watchPrice").value.trim();
+  var c = parseInt($("watchCount").value, 10);
+  state.watches.push({name:name, maxPrice:p===""?null:parseFloat(p),
+                      count:isNaN(c)||c<1?1:c, mode:$("watchMode").value});
+  save(); render(); log("已添加盯单「"+name+"」");
+};
+$("btnTestPush").onclick = async function(){
+  save();
+  await wxPush("数字起源抢单测试推送 · "+now()+"\n收到说明微信推送正常", "");
+};
+$("sptInput").onchange = save;
+$("btnStart").onclick = startAll;
+$("btnStop").onclick = function(){ running = false; syncButtons(); log("已点停止"); };
+render();
+log("页面就绪。先加账号测登录，再测推送，最后开始抢购。");
+</script>
+</body>
+</html>
