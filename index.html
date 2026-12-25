@@ -656,8 +656,8 @@ async function synthSelect(acc, sy){
 function b64utf8(str){ return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g,function(m,p){return String.fromCharCode("0x"+p);})); }
 // synthPrepare: 实证流程 themeInfo{thm:1}->data.play[]; playInfo{play_id,classify,grp}->data.rule_text[];
 // selectCollection{collection_ids}->data.userHaveCollectionList[]; 拼 synthesizeNow 请求体
-var SYNTH_THEME_VARIANTS=[{thm:1},{thm:2},{thm:0},{thm:"1"},{classify:1},{classify:2},{type:1},{id:1},{thm:1,classify:1},{}];
-var SYNTH_PLAY_VARIANTS=[{play_id:1,classify:1,grp:""},{play_id:1},{id:1}];
+var SYNTH_THEME_VARIANTS=[{thm:1}]; // iBox实证只传thm:1, play空=服务端未放出, 高频轮询等开启
+var SYNTH_PLAY_VARIANTS=[{play_id:"1",classify:"regular",grp:""},{play_id:"2",classify:"regular",grp:""},{play_id:"3",classify:"regular",grp:""},{play_id:"4",classify:"regular",grp:""},{play_id:"5",classify:"regular",grp:""},{play_id:"1",classify:"limited",grp:""},{play_id:"1",grp:""}]; // classify字符串regular为iBox实证
 function synthPlaysOf(resp){ var d=resp&&resp.data; return (d&&Array.isArray(d.play))?d.play:[]; }
 function synthHitOf(plays,target){ var hit=null; plays.forEach(function(p){ if(!hit && p.id && String(p.title||p.name||"").indexOf(target)>=0) hit=p; }); return hit; }
 async function synthProbeTheme(acc,token,variant){
@@ -687,7 +687,7 @@ async function synthPrepare(acc, sy){
         if(/访问频繁|非法请求/.test(lastMsg)) await sleep(2500);
       }
       var nowMs=Date.now();
-      if(!hit && nowMs-(acc._thmLog||0)>5000){ log(label+" themeInfo扩探测轮询中 "+counts.join(" ")); acc._thmLog=nowMs; }
+      if(!hit && nowMs-(acc._thmLog||0)>5000){ log(label+" themeInfo轮询轮询中 "+counts.join(" ")); acc._thmLog=nowMs; }
       if(hit){
         playId=String(hit.id); classify=hit.classify||classify;
       }else{
@@ -698,11 +698,11 @@ async function synthPrepare(acc, sy){
           if(is401resp(pvr)){ token=await forceRelogin(acc); pvr=await api("POST","/synthesis/playInfo",pv,token,{version:"1.1.3"}); }
           var prules=(pvr&&pvr.data&&pvr.data.rule_text)||[];
           log(label+" playInfo兜底探测 "+JSON.stringify(pv)+" rule_text="+prules.length+" "+msgOf(pvr));
-          if(prules.length){ playId="1"; classify=pv.classify||classify; sy._actIdOk=true; log(label+" playInfo兜底命中: 活动id=1可用 classify="+classify); }
+          if(prules.length){ playId=String(pv.play_id||"1"); classify=pv.classify||classify; sy._actIdOk=true; log(label+" playInfo兜底命中: 活动id=1可用 classify="+classify); }
           if(/访问频繁|非法请求/.test(msgOf(pvr))) await sleep(2500);
         }
       }
-      if(!playId) throw new Error("themeInfo扩探测全空/playInfo兜底未命中「"+sy.target+"」（"+counts.join(" ")+" "+lastMsg+"）");
+      if(!playId) throw new Error("themeInfo轮询全空/playInfo兜底未命中「"+sy.target+"」（"+counts.join(" ")+" "+lastMsg+"）");
       sy.actId=playId; sy.classify=classify;
       var el=$("synthActId"); if(el) el.value=playId;
       save();
@@ -774,7 +774,7 @@ async function synthWorker(acc, sy, endTs, shared){
 async function synthFetchActId(acc, sy, endTs){
   if(sy.actId && (String(sy.actId)!=="1"||sy._actIdOk)){ log("活动ID已填 "+sy.actId+"，跳过自动获取直接打"); return sy.actId; }
   if(String(sy.actId)==="1" && !sy._actIdOk){ sy.actId=""; state.synth.actId=""; var _el=$("synthActId"); if(_el) _el.value=""; save(); log("已清掉误填的活动ID=1（那是主题id），扩探测找play_id"); }
-  log("活动ID为空，扩探测轮询 themeInfo参数矩阵+playInfo兜底 自动获取play_id…");
+  log("活动ID为空，轮询 themeInfo{thm:1}+playInfo兜底 自动获取play_id…");
   var lastLog=0, vi=0;
   while(synthRunning && Date.now()<endTs){
     try{
@@ -791,7 +791,7 @@ async function synthFetchActId(acc, sy, endTs){
           var id=String(hit.id);
           sy.actId=id; sy.classify=hit.classify||sy.classify; state.synth.actId=id; state.synth.classify=sy.classify;
           $("synthActId").value=id; save();
-          log("扩探测命中合成活动play_id="+id+"（"+JSON.stringify(variant)+" 标题匹配「"+sy.target+"」），已填入保存");
+          log("轮询命中合成活动play_id="+id+"（"+JSON.stringify(variant)+" 标题匹配「"+sy.target+"」），已填入保存");
           synthPrepare(acc,sy).catch(function(e){log("拿到ID后准备未成："+e.message);});
           return id;
         }
@@ -815,11 +815,11 @@ async function synthFetchActId(acc, sy, endTs){
           }
           await sleep(/访问频繁|非法请求/.test(msgOf(pvr)) ? 2500 : 1000);
         }
-        vi=0; // 下一轮扩探测
+        vi=0; // 下一轮轮询
       }
     }catch(e){
       var nowMs2=Date.now();
-      if(nowMs2-lastLog>5000){ log("扩探测获取活动ID失败："+e.message+"（继续轮询）"); lastLog=nowMs2; }
+      if(nowMs2-lastLog>5000){ log("轮询获取活动ID失败："+e.message+"（继续轮询）"); lastLog=nowMs2; }
       await sleep(/访问频繁|非法请求/.test(e.message) ? 2500 : 500);
     }
   }
