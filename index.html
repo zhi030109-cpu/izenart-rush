@@ -151,6 +151,7 @@ function load(){
         if(w.price === undefined) return {name:w.name, price:(w.maxPrice===null||w.maxPrice===undefined?10:w.maxPrice), num:10};
         return w;
       });
+      if(s.synth && s.synth.path==="/activity/synthesis") s.synth.path="/synthesis/synthesizeNow";
       if(!s.synth) s.synth={actId:"",target:"精灵宝贝",material:"小羊&好友重逢",per:10,num:1,start:"21:00",end:"21:30",path:"/synthesis/synthesizeNow"};
       return s;
     }
