@@ -184,9 +184,10 @@ function log(msg){
 }
 function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 
-async function api(method, path, body, token){
+async function api(method, path, body, token, extraHeaders){
   var headers = {"Content-Type":"application/json"};
   if(token) headers["token"] = token;
+  if(extraHeaders) Object.keys(extraHeaders).forEach(function(k){ headers[k]=extraHeaders[k]; });
   var opt = {method:method, headers:headers};
   if(method !== "GET" && body !== undefined) opt.body = JSON.stringify(body || {});
   var resp;
@@ -557,17 +558,40 @@ async function forceRelogin(acc){
   log(maskPhone(acc.phone)+" token过期已强制重新登录");
   return t;
 }
+var synthMode={method:"POST",capital:false,tokenInBody:false,version:true};
 async function synthCheck(){
   save();
   var accs=state.accounts.filter(function(a){return a.enabled;});
   if(!accs.length){ log("查活动：没有启用的账号，先添加账号"); return; }
   try{
     var token=await ensureToken(accs[0]);
-    var paths=["/synthesis/themeInfo","/synthesis/playInfo","/synthesis/material"];
+    var probes=[
+      {name:"POST带token头+version头", method:"POST", path:"/synthesis/themeInfo", body:{}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:false,tokenInBody:false,version:true}},
+      {name:"POST token放请求体", method:"POST", path:"/synthesis/themeInfo", body:{token:token}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:false,tokenInBody:true,version:true}},
+      {name:"GET themeInfo", method:"GET", path:"/synthesis/themeInfo", body:{}, hdr:{version:"1.1.3"}, mode:{method:"GET",capital:false,tokenInBody:false,version:true}},
+      {name:"POST大写Synthesis", method:"POST", path:"/Synthesis/themeInfo", body:{}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:true,tokenInBody:false,version:true}}
+    ];
+    var paths=[];
+    for(var qi=0;qi<probes.length;qi++){
+      var pr=probes[qi];
+      log("查活动探测"+(qi+1)+"："+pr.name+" "+pr.path+" …");
+      var presp;
+      try{ presp=await api(pr.method,pr.path,pr.body,token,pr.hdr); }
+      catch(e){ log("探测"+(qi+1)+"失败："+e.message); continue; }
+      log("探测"+(qi+1)+"返回："+JSON.stringify(presp).slice(0,500));
+      if(!is401resp(presp)){
+        synthMode=pr.mode;
+        log("探测"+(qi+1)+"通了，合成连打复用此方式："+pr.name);
+        paths=[pr.path, (pr.mode.capital?"/Synthesis/playInfo":"/synthesis/playInfo"), (pr.mode.capital?"/Synthesis/material":"/synthesis/material")];
+        break;
+      }
+    }
+    if(!paths.length){ log("四路探测全401，合成接口鉴权或路径与同模板不同，把日志截图发回"); return; }
     for(var pi=0;pi<paths.length;pi++){
-      log("查活动：POST "+paths[pi]+" …");
-      var resp=await api("POST",paths[pi],{},token);
-      if(is401resp(resp)){ token=await forceRelogin(accs[0]); resp=await api("POST",paths[pi],{},token); }
+      log("查活动："+synthMode.method+" "+paths[pi]+" …");
+      var cbody=synthMode.tokenInBody?{token:token}:{};
+      var resp=await api(synthMode.method,paths[pi],cbody,token,{version:"1.1.3"});
+      if(is401resp(resp)){ token=await forceRelogin(accs[0]); if(synthMode.tokenInBody) cbody={token:token}; resp=await api(synthMode.method,paths[pi],cbody,token,{version:"1.1.3"}); }
       log(paths[pi]+" 返回："+JSON.stringify(resp).slice(0,900));
       var d=resp&&resp.data;
       var cand=null;
@@ -637,7 +661,9 @@ async function synthWorker(acc, sy, endTs, shared){
       var body={num:sy.num, count:sy.num, target_name:sy.target, material_name:sy.material};
       if(sy.actId){ body.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); body.id=body.activity_id; body.theme_id=body.activity_id; }
       if(selIds && selIds.length){ body.collection_ids=selIds; body.ids=selIds; body.material_ids=selIds; }
-      var resp=await api("POST", sy.path, body, token);
+      var wpath=synthMode.capital?sy.path.replace("/synthesis/","/Synthesis/"):sy.path;
+      if(synthMode.tokenInBody) body.token=token;
+      var resp=await api(synthMode.method, wpath, body, token, {version:"1.1.3"});
       if(is401resp(resp)){ await forceRelogin(acc); continue; }
       if(ok(resp)){
         shared.done=true;
