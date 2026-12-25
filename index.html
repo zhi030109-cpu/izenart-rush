@@ -549,6 +549,14 @@ function synthSync(){
   $("btnSynthStop").disabled=!synthRunning;
   $("btnSynthStart").textContent=synthRunning?"合成中…（等开始/连打中）":"定时合成";
 }
+function is401resp(r){ return r && (Number(r.code)===401 || /请登录后操作|请先登录|登录过期/.test(r.msg||r.message||"")); }
+async function forceRelogin(acc){
+  acc._token=null; acc._loginP=null;
+  var t=await login(acc);
+  acc._token=t;
+  log(maskPhone(acc.phone)+" token过期已强制重新登录");
+  return t;
+}
 async function synthCheck(){
   save();
   var accs=state.accounts.filter(function(a){return a.enabled;});
@@ -559,6 +567,7 @@ async function synthCheck(){
     for(var pi=0;pi<paths.length;pi++){
       log("查活动：POST "+paths[pi]+" …");
       var resp=await api("POST",paths[pi],{},token);
+      if(is401resp(resp)){ token=await forceRelogin(accs[0]); resp=await api("POST",paths[pi],{},token); }
       log(paths[pi]+" 返回："+JSON.stringify(resp).slice(0,900));
       var d=resp&&resp.data;
       var cand=null;
@@ -629,6 +638,7 @@ async function synthWorker(acc, sy, endTs, shared){
       if(sy.actId){ body.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); body.id=body.activity_id; body.theme_id=body.activity_id; }
       if(selIds && selIds.length){ body.collection_ids=selIds; body.ids=selIds; body.material_ids=selIds; }
       var resp=await api("POST", sy.path, body, token);
+      if(is401resp(resp)){ await forceRelogin(acc); continue; }
       if(ok(resp)){
         shared.done=true;
         log(label+" 合成成功！「"+sy.target+"」×"+sy.num+" 返回："+JSON.stringify(resp).slice(0,300));
