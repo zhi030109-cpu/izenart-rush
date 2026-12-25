@@ -566,10 +566,10 @@ async function synthCheck(){
   try{
     var token=await ensureToken(accs[0]);
     var probes=[
-      {name:"POST带token头+version头", method:"POST", path:"/synthesis/themeInfo", body:{}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:false,tokenInBody:false,version:true}},
+      {name:"POST带token头+version头", method:"POST", path:"/synthesis/themeInfo", body:{thm:1}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:false,tokenInBody:false,version:true}},
       {name:"POST token放请求体", method:"POST", path:"/synthesis/themeInfo", body:{token:token}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:false,tokenInBody:true,version:true}},
-      {name:"GET themeInfo", method:"GET", path:"/synthesis/themeInfo", body:{}, hdr:{version:"1.1.3"}, mode:{method:"GET",capital:false,tokenInBody:false,version:true}},
-      {name:"POST大写Synthesis", method:"POST", path:"/Synthesis/themeInfo", body:{}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:true,tokenInBody:false,version:true}}
+      {name:"GET themeInfo", method:"GET", path:"/synthesis/themeInfo", body:{thm:1}, hdr:{version:"1.1.3"}, mode:{method:"GET",capital:false,tokenInBody:false,version:true}},
+      {name:"POST大写Synthesis", method:"POST", path:"/Synthesis/themeInfo", body:{thm:1}, hdr:{version:"1.1.3"}, mode:{method:"POST",capital:true,tokenInBody:false,version:true}}
     ];
     var paths=[];
     for(var qi=0;qi<probes.length;qi++){
@@ -589,7 +589,7 @@ async function synthCheck(){
     if(!paths.length){ log("四路探测全401，合成接口鉴权或路径与同模板不同，把日志截图发回"); return; }
     for(var pi=0;pi<paths.length;pi++){
       log("查活动："+synthMode.method+" "+paths[pi]+" …");
-      var cbody=synthMode.tokenInBody?{token:token}:{};
+      var cbody=synthMode.tokenInBody?{thm:1,token:token}:{thm:1};
       var resp=await api(synthMode.method,paths[pi],cbody,token,{version:"1.1.3"});
       if(is401resp(resp)){ token=await forceRelogin(accs[0]); if(synthMode.tokenInBody) cbody={token:token}; resp=await api(synthMode.method,paths[pi],cbody,token,{version:"1.1.3"}); }
       log(paths[pi]+" 返回："+JSON.stringify(resp).slice(0,900));
@@ -651,16 +651,64 @@ async function synthSelect(acc, sy){
   })();
   return acc._synthSelP;
 }
+
+function b64utf8(str){ return btoa(encodeURIComponent(str).replace(/%([0-9A-F]{2})/g,function(m,p){return String.fromCharCode("0x"+p);})); }
+// synthPrepare: 实证流程 themeInfo{thm:1}->data.play[]; playInfo{play_id,classify,grp}->data.rule_text[];
+// selectCollection{collection_ids}->data.userHaveCollectionList[]; 拼 synthesizeNow 请求体
+async function synthPrepare(acc, sy){
+  if(acc._synthBody) return acc._synthBody;
+  if(acc._synthPrepP) return acc._synthPrepP;
+  acc._synthPrepP=(async function(){
+    var label=maskPhone(acc.phone);
+    var token=await ensureToken(acc);
+    var playId=sy.actId||"", classify=sy.classify||"regular";
+    if(!playId){
+      var tr=await api("POST","/synthesis/themeInfo",{thm:1},token,{version:"1.1.3"});
+      if(is401resp(tr)){ token=await forceRelogin(acc); tr=await api("POST","/synthesis/themeInfo",{thm:1},token,{version:"1.1.3"}); }
+      var plays=(tr&&tr.data&&tr.data.play)||[];
+      log(label+" themeInfo活动列表"+plays.length+"个："+plays.map(function(p){return p.id+":"+(p.title||p.name||"");}).join(" | ").slice(0,300));
+      var hit=null;
+      plays.forEach(function(p){ if(!hit && String(p.title||p.name||"").indexOf(sy.target)>=0) hit=p; });
+      if(!hit && plays.length===1) hit=plays[0];
+      if(!hit) throw new Error("themeInfo没找到「"+sy.target+"」活动（"+msgOf(tr)+"）");
+      playId=String(hit.id); classify=hit.classify||classify;
+      sy.actId=playId; sy.classify=classify;
+      var el=$("synthActId"); if(el) el.value=playId;
+      save();
+      log(label+" 合成活动ID="+playId+" classify="+classify+" 已提前拿到");
+    }
+    var pr=await api("POST","/synthesis/playInfo",{play_id:String(playId),classify:classify,grp:""},token,{version:"1.1.3"});
+    if(is401resp(pr)){ token=await forceRelogin(acc); pr=await api("POST","/synthesis/playInfo",{play_id:String(playId),classify:classify,grp:""},token,{version:"1.1.3"}); }
+    var rules=(pr&&pr.data&&pr.data.rule_text)||[];
+    if(!rules.length) throw new Error("playInfo无rule_text（"+msgOf(pr)+"）");
+    log(label+" playInfo规则"+rules.length+"条："+rules.map(function(r){return "rule"+r.rule_id+"需"+r.number+"份";}).join(" | "));
+    var userJson=[];
+    for(var ri=0;ri<rules.length;ri++){
+      var rule=rules[ri];
+      var sr=await api("POST","/synthesis/selectCollection",{collection_ids:rule.collection_ids},token,{version:"1.1.3"});
+      var list=(sr&&sr.data&&sr.data.userHaveCollectionList)||[];
+      var ids=list.filter(function(x){return x.id&&String(x.id)!=="0";}).map(function(x){return x.id;});
+      var need=Number(rule.number)||Number(sy.per)||10;
+      log(label+" 规则"+rule.rule_id+" 可用材料"+ids.length+"份需"+need+"份 编号:"+ids.slice(0,need).join(","));
+      if(ids.length<need) throw new Error("材料不足：规则"+rule.rule_id+"可用"+ids.length+"需"+need);
+      userJson.push({rule_id:rule.rule_id,collection_ids:rule.collection_ids,number:rule.number,user_collection_ids:ids.slice(0,need).join(",")});
+    }
+    acc._synthBody={play_id:String(playId),classify:classify,grp:"",quantity:1,
+      request_id:"syn_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2)+"_"+Math.random().toString(36).slice(2),
+      user_json:b64utf8(JSON.stringify(userJson))};
+    log(label+" 合成请求体已提前备好，21:00直接打");
+    return acc._synthBody;
+  })();
+  try{ return await acc._synthPrepP; }catch(e){ acc._synthPrepP=null; throw e; }
+}
 async function synthWorker(acc, sy, endTs, shared){
   var label=maskPhone(acc.phone), lastErr="", lastLog=0;
-  var selIds=[];
-  try{ selIds=await synthSelect(acc, sy); }catch(e){ log(label+" 自动选藏品异常："+e.message+"（照常连打）"); }
+  try{ await synthPrepare(acc, sy); }catch(e){ log(label+" 合成准备未成："+e.message+"（连打中继续准备）"); }
   while(synthRunning && !shared.done && Date.now()<endTs){
     try{
       var token=await ensureToken(acc);
-      var body={num:sy.num, count:sy.num, target_name:sy.target, material_name:sy.material};
-      if(sy.actId){ body.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); body.id=body.activity_id; body.theme_id=body.activity_id; }
-      if(selIds && selIds.length){ body.collection_ids=selIds; body.ids=selIds; body.material_ids=selIds; }
+      if(!acc._synthBody) await synthPrepare(acc, sy);
+      var body=Object.assign({}, acc._synthBody);
       var wpath=synthMode.capital?sy.path.replace("/synthesis/","/Synthesis/"):sy.path;
       if(synthMode.tokenInBody) body.token=token;
       var resp=await api(synthMode.method, wpath, body, token, {version:"1.1.3"});
@@ -700,7 +748,7 @@ async function synthFetchActId(acc, sy, endTs){
   while(synthRunning && Date.now()<endTs){
     try{
       var token=await ensureToken(acc);
-      var body=synthMode.tokenInBody?{token:token}:{};
+      var body=synthMode.tokenInBody?{thm:1,token:token}:{thm:1};
       var resp=await api(synthMode.method,path,body,token,{version:"1.1.3"});
       if(is401resp(resp)){ token=await forceRelogin(acc); if(synthMode.tokenInBody) body={token:token}; resp=await api(synthMode.method,path,body,token,{version:"1.1.3"}); }
       var d=resp&&resp.data, m=msgOf(resp);
@@ -755,7 +803,7 @@ async function startSynth(){
     else $("synthCountdown").textContent="合成已结束";
   },500);
   // 提前登录
-  accs.forEach(function(a){ a._synthIds=null; a._synthSelP=null; ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功"); synthSelect(a, sy).catch(function(){});}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
+  accs.forEach(function(a){ a._synthIds=null; a._synthSelP=null; a._synthBody=null; a._synthPrepP=null; ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功"); synthPrepare(a, sy).catch(function(e){log(maskPhone(a.phone)+" 提前准备未成："+e.message+"，21:00连打时继续");});}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
   synthFetchActId(accs[0], sy, endD.getTime());
   log("已武装：后台轮询查活动ID+提前选材料，到点直接连打不等查活动");
   while(synthRunning && Date.now()<startD.getTime()) await sleep(200);
