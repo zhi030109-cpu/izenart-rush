@@ -312,11 +312,19 @@ async function onSuccess(acc, w, order, payUrl){
 async function runAccount(acc){
   var label = maskPhone(acc.phone);
   var token;
-  try{
-    if(!acc._token){ acc._token = await login(acc); log(label+" 登录成功，开始批量下单"); }
-    token = acc._token;
+  while(running && !acc._token){
+    try{
+      if(!acc._loginP) acc._loginP = login(acc).then(function(t){ acc._token=t; log(label+" 登录成功，开始批量下单"); return t; });
+      await acc._loginP;
+    }catch(e){
+      acc._loginP = null;
+      var nowMs=Date.now();
+      if(nowMs-(acc._loginLog||0)>5000){ log(label+" 登录失败："+e.message+"（2秒后重试，确认关VPN）"); acc._loginLog=nowMs; }
+      await sleep(2000);
+    }
   }
-  catch(e){ log(label+" "+e.message); return; }
+  if(!running) return;
+  token = acc._token;
   var done = {};
   var reloginUsed = false;
   while(running){
@@ -347,7 +355,7 @@ async function runAccount(acc){
         if(/401|请先登录|登录过期/.test(e.message) && !reloginUsed){
           reloginUsed = true;
           log(label+" 登录过期，自动重登一次");
-          try{ acc._token = await login(acc); token = acc._token; }catch(e2){ log(label+" 重登失败："+e2.message); return; }
+          try{ acc._token=null; acc._loginP=null; acc._token = await login(acc); token = acc._token; }catch(e2){ log(label+" 重登失败："+e2.message); return; }
           continue;
         }
         var nowMs=Date.now(); if(e.message!==w._lastErr || nowMs-(w._lastLog||0)>5000){ log(label+" "+e.message+"（连打中）"); w._lastErr=e.message; w._lastLog=nowMs; }
@@ -370,7 +378,7 @@ async function startAll(){
   if(!state.watches.length){ log("没有批量单，先添加批量单"); return; }
   running = true; syncButtons();
   try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
-  state.watches.forEach(function(w){ w._done=false; w._goods=null; }); accs.forEach(function(a){ a._token=null; });
+  state.watches.forEach(function(w){ w._done=false; w._goods=null; }); accs.forEach(function(a){ a._token=null; a._loginP=null; });
   log("开始批量下单："+accs.length+"个号，每号3路并发连打，间隔200毫秒");
   var jobs=[]; accs.forEach(function(a){ for(var k=0;k<3;k++) jobs.push(runAccount(a)); });
   await Promise.all(jobs);
