@@ -580,13 +580,54 @@ async function synthCheck(){
     log("三个合成接口都没直接看到「"+state.synth.target+"」，看上面原始返回找id填入，或活动ID留空直接打");
   }catch(e){ log("查活动失败："+e.message); }
 }
+async function synthSelect(acc, sy){
+  var label=maskPhone(acc.phone);
+  if(acc._synthIds) return acc._synthIds;
+  if(acc._synthSelP) return acc._synthSelP;
+  acc._synthSelP=(async function(){
+    var need=(Number(sy.per)||10)*(Number(sy.num)||1);
+    var q={};
+    if(sy.actId){ q.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); q.id=q.activity_id; q.theme_id=q.activity_id; }
+    var paths=["/synthesis/selectCollection","/synthesis/material"];
+    for(var pi=0;pi<paths.length;pi++){
+      try{
+        var token=await ensureToken(acc);
+        var resp=await api("POST", paths[pi], q, token);
+        log(label+" 选藏品 "+paths[pi]+" 返回："+JSON.stringify(resp).slice(0,500));
+        var items=[];
+        (function collect(o){
+          if(!o||typeof o!=="object") return;
+          if(Array.isArray(o)){ o.forEach(collect); return; }
+          var nm=o.name||o.title||o.goods_name||o.collection_name||"";
+          var cid=o.collection_id||o.id||o.collection_code||o.goods_id;
+          if(cid!==undefined && cid!==null && (!nm || String(nm).indexOf(sy.material)>=0)) items.push(cid);
+          Object.keys(o).forEach(function(k){ if(k!=="id") collect(o[k]); });
+        })(resp&&resp.data);
+        var seen={}, ids=[];
+        items.forEach(function(x){ if(!seen[x]){ seen[x]=1; ids.push(x); } });
+        if(ids.length){
+          acc._synthIds=ids.slice(0,need);
+          log(label+" 已自动选材料藏品 "+acc._synthIds.length+" 份（需"+need+"）："+acc._synthIds.join(","));
+          return acc._synthIds;
+        }
+      }catch(e){ log(label+" 选藏品 "+paths[pi]+" 失败："+e.message+"（不阻断连打）"); }
+    }
+    acc._synthIds=[];
+    log(label+" 没选到材料藏品编号，照常连打原请求体");
+    return acc._synthIds;
+  })();
+  return acc._synthSelP;
+}
 async function synthWorker(acc, sy, endTs, shared){
   var label=maskPhone(acc.phone), lastErr="", lastLog=0;
+  var selIds=[];
+  try{ selIds=await synthSelect(acc, sy); }catch(e){ log(label+" 自动选藏品异常："+e.message+"（照常连打）"); }
   while(synthRunning && !shared.done && Date.now()<endTs){
     try{
       var token=await ensureToken(acc);
       var body={num:sy.num, count:sy.num, target_name:sy.target, material_name:sy.material};
       if(sy.actId){ body.activity_id=isNaN(Number(sy.actId))?sy.actId:Number(sy.actId); body.id=body.activity_id; body.theme_id=body.activity_id; }
+      if(selIds && selIds.length){ body.collection_ids=selIds; body.ids=selIds; body.material_ids=selIds; }
       var resp=await api("POST", sy.path, body, token);
       if(ok(resp)){
         shared.done=true;
@@ -633,7 +674,7 @@ async function startSynth(){
     else $("synthCountdown").textContent="合成已结束";
   },500);
   // 提前登录
-  accs.forEach(function(a){ ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功");}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
+  accs.forEach(function(a){ a._synthIds=null; a._synthSelP=null; ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功");}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
   while(synthRunning && Date.now()<startD.getTime()) await sleep(200);
   if(synthRunning && Date.now()<endD.getTime()){
     log("合成开始连打：每号2路间隔200毫秒，频繁退避2.5秒");
