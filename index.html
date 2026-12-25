@@ -248,6 +248,18 @@ function extractPay(resp){
          (d.pay && (d.pay.pay_url || d.pay.url)) || "";
 }
 async function batchPay(order, token){
+  if(!order.order_id && !order.order_sn){
+    try{
+      var lr = await api("POST", "/order/order/batchPayOrder", {page:1}, token);
+      log("批量待支付列表返回："+JSON.stringify(lr).slice(0,300));
+      var list = (lr.data && (lr.data.list || lr.data.data)) || lr.data || [];
+      if(Array.isArray(list) && list.length){
+        var o = list[0];
+        order.order_id = o.order_id || o.id || "";
+        order.order_sn = o.order_sn || o.sn || o.order_no || "";
+      }
+    }catch(e){ log("查批量待支付列表失败："+e.message); }
+  }
   var body = {order_id:order.order_id, order_number:order.order_sn, pay_way:"huifu",
               pay_type:4, order_type:10, pay_scene:"H5",
               returnurl:btoa("/pages/order/payReslut/index"), pay_password:null};
@@ -270,8 +282,10 @@ async function batchOrder(w, goods, token){
     {price:w.price, num:w.num, key:key, goods_id:goods.id}, token);
   if(!ok(resp)) throw new Error("批量下单失败："+msgOf(resp));
   var d = resp.data || {};
-  if(!d.order_sn && !d.order_id && !extractPay(resp))
-    throw new Error("批量下单返回无订单号："+JSON.stringify(resp).slice(0,160));
+  log("批量下单成功原始返回："+JSON.stringify(resp).slice(0,300));
+  d.order_id = d.order_id || d.id || d.batch_id || d.batch_order_id || "";
+  d.order_sn = d.order_sn || d.sn || d.order_no || d.batch_sn || "";
+  d._raw = resp;
   return d;
 }
 async function onSuccess(acc, w, order, payUrl){
@@ -298,7 +312,10 @@ async function onSuccess(acc, w, order, payUrl){
 async function runAccount(acc){
   var label = maskPhone(acc.phone);
   var token;
-  try{ token = await login(acc); log(label+" 登录成功，开始批量下单"); }
+  try{
+    if(!acc._token){ acc._token = await login(acc); log(label+" 登录成功，开始批量下单"); }
+    token = acc._token;
+  }
   catch(e){ log(label+" "+e.message); return; }
   var done = {};
   var reloginUsed = false;
@@ -313,7 +330,9 @@ async function runAccount(acc){
         log(label+" 批量下单「"+w.name+"」¥"+w.price+"×"+w.num+"…");
         var order = await batchOrder(w, goods, token);
         done[wi] = true; w._done = true;
-        var payUrl = extractPay({data:order});
+        log(label+" 批量锁单成功！订单"+(order.order_sn||order.order_id||"见原始返回")+"，取支付链接中…");
+        wxPush("批量锁单成功 · "+w.name+" ¥"+w.price+"×"+w.num+" 合计¥"+(w.price*w.num)+" · 数字起源\n账号 "+label+"\n订单 "+(order.order_sn||order.order_id||"见页面日志")+"\n支付链接马上跟上，留意下一条", "");
+        var payUrl = extractPay(order._raw || {data:order});
         if(!payUrl){
           try{ payUrl = await batchPay(order, token); }
           catch(e3){ log(label+" 已下单但取支付链接失败："+e3.message+"，订单"+(order.order_sn||order.order_id)+"，去App订单里付，不要重复下单"); }
@@ -328,11 +347,11 @@ async function runAccount(acc){
         if(/401|请先登录|登录过期/.test(e.message) && !reloginUsed){
           reloginUsed = true;
           log(label+" 登录过期，自动重登一次");
-          try{ token = await login(acc); }catch(e2){ log(label+" 重登失败："+e2.message); return; }
+          try{ acc._token = await login(acc); token = acc._token; }catch(e2){ log(label+" 重登失败："+e2.message); return; }
           continue;
         }
         var nowMs=Date.now(); if(e.message!==w._lastErr || nowMs-(w._lastLog||0)>5000){ log(label+" "+e.message+"（连打中）"); w._lastErr=e.message; w._lastLog=nowMs; }
-        await sleep(200);
+        await sleep(/访问频繁/.test(e.message) ? 800 : 200);
       }
     }
     if(allDone){ log(label+" 批量单已全部下单成功，该号停止"); return; }
@@ -351,7 +370,7 @@ async function startAll(){
   if(!state.watches.length){ log("没有批量单，先添加批量单"); return; }
   running = true; syncButtons();
   try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
-  state.watches.forEach(function(w){ w._done=false; w._goods=null; });
+  state.watches.forEach(function(w){ w._done=false; w._goods=null; }); accs.forEach(function(a){ a._token=null; });
   log("开始批量下单："+accs.length+"个号，每号3路并发连打，间隔200毫秒");
   var jobs=[]; accs.forEach(function(a){ for(var k=0;k<3;k++) jobs.push(runAccount(a)); });
   await Promise.all(jobs);
