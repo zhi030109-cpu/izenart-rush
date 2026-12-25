@@ -90,6 +90,13 @@ button:disabled{opacity:.45}
 </section>
 
 <section>
+<h2>5. 中转代理（可选）</h2>
+<input id="relayUrl" placeholder="中转地址，如 https://你的域名（留空直连）">
+<input id="relayKey" type="password" placeholder="中转密钥">
+<p class="tip">填了中转地址后，所有请求经你的服务器用易代理轮换 IP 转发，避开 IP 限流。中转必须是 HTTPS（页面是 HTTPS，HTTP 中转会被浏览器拦截）。账号密码和 token 会经过中转服务器，只用自己的服务器。</p>
+</section>
+
+<section>
 <h2>日志</h2>
 <div id="log"></div>
 <p class="tip warn">抢单时保持页面前台、别锁屏、关 VPN。频繁锁单会阶梯禁购、可能封号。若日志报 Failed to fetch 或 CORS，说明浏览器直连被拦，改用 PC 版抢。</p>
@@ -121,13 +128,16 @@ function load(){
       return s;
     }
   }catch(e){}
-  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:"", autoPay:false, payPwd:""};
+  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:"", autoPay:false, payPwd:"", relayUrl:"", relayKey:""};
 }
 function save(){
   state.spts = document.getElementById("sptInput").value.trim();
   var ap=document.getElementById("autoPay"), pp=document.getElementById("payPwd");
   if(ap) state.autoPay = ap.checked;
   if(pp) state.payPwd = pp.value;
+  var ru=document.getElementById("relayUrl"), rk=document.getElementById("relayKey");
+  if(ru) state.relayUrl = ru.value.trim();
+  if(rk) state.relayKey = rk.value;
   localStorage.setItem(LS_KEY, JSON.stringify(state));
 }
 function $(id){ return document.getElementById(id); }
@@ -146,7 +156,17 @@ async function api(method, path, body, token){
   var opt = {method:method, headers:headers};
   if(method !== "GET" && body !== undefined) opt.body = JSON.stringify(body || {});
   var resp;
-  try{ resp = await fetch(API + path, opt); }
+  try{
+    if(state.relayUrl){
+      resp = await fetch(state.relayUrl.replace(/\/+$/,"") + "/relay", {
+        method:"POST",
+        headers:{"Content-Type":"application/json", "X-Relay-Key":state.relayKey || ""},
+        body:JSON.stringify({path:path, method:method, body:body || {}, token:token || ""})
+      });
+    }else{
+      resp = await fetch(API + path, opt);
+    }
+  }
   catch(e){ throw new Error("网络失败 "+path+"："+e.message+"（关VPN再试；若一直失败可能是CORS拦截，改用PC版）"); }
   var text = await resp.text();
   var data;
@@ -394,7 +414,7 @@ async function startAll(){
   running = true; syncButtons();
   try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
   state.watches.forEach(function(w){ w._done=false; w._goods=null; }); accs.forEach(function(a){ a._token=null; a._loginP=null; });
-  log("开始批量下单："+accs.length+"个号，每号2路并发连打，间隔200毫秒，遇限流自动退避"+(state.autoPay ? "，自动支付已开" : "，手动支付")); if(state.autoPay && !state.payPwd) log("警告：已勾自动支付但没填支付密码，将只推链接");
+  log("开始批量下单："+accs.length+"个号，每号2路并发连打，间隔200毫秒，遇限流自动退避"+(state.relayUrl ? "，走中转代理" : "，直连")+(state.autoPay ? "，自动支付已开" : "，手动支付")); if(state.autoPay && !state.payPwd) log("警告：已勾自动支付但没填支付密码，将只推链接");
   var jobs=[]; accs.forEach(function(a){ for(var k=0;k<2;k++) jobs.push(runAccount(a)); });
   await Promise.all(jobs);
   running = false; syncButtons();
@@ -403,7 +423,7 @@ async function startAll(){
 }
 
 function render(){
-  $("sptInput").value = state.spts || ""; $("autoPay").checked = !!state.autoPay; $("payPwd").value = state.payPwd || "";
+  $("sptInput").value = state.spts || ""; $("autoPay").checked = !!state.autoPay; $("payPwd").value = state.payPwd || ""; $("relayUrl").value = state.relayUrl || ""; $("relayKey").value = state.relayKey || "";
   var al = $("accList"); al.innerHTML = "";
   state.accounts.forEach(function(acc, idx){
     var card = document.createElement("div"); card.className = "card";
@@ -470,7 +490,7 @@ $("btnTestPush").onclick = async function(){
   save();
   await wxPush("数字起源抢单测试推送 · "+now()+"\n收到说明微信推送正常", "");
 };
-$("sptInput").onchange = save; $("autoPay").onchange = save; $("payPwd").onchange = save;
+$("sptInput").onchange = save; $("autoPay").onchange = save; $("payPwd").onchange = save; $("relayUrl").onchange = save; $("relayKey").onchange = save;
 $("btnStart").onclick = startAll;
 $("btnStop").onclick = function(){ running = false; syncButtons(); log("已点停止"); };
 render();
