@@ -691,7 +691,7 @@ async function synthWorker(acc, sy, endTs, shared){
     }
   }
 }
-// synthAutoActId: 21:00开启后轮询themeInfo自动获取活动ID
+// synthAutoActId: 武装后后台轮询themeInfo提前拿活动ID，不阻塞到点连打
 async function synthFetchActId(acc, sy, endTs){
   if(sy.actId){ log("活动ID已填 "+sy.actId+"，跳过自动获取直接打"); return sy.actId; }
   var path=synthMode.capital?"/Synthesis/themeInfo":"/synthesis/themeInfo";
@@ -718,8 +718,8 @@ async function synthFetchActId(acc, sy, endTs){
         var id=found||firstId;
         log(path+" 返回："+JSON.stringify(resp).slice(0,600));
         if(id){
-          $("synthActId").value=id; save();
-          log("自动获取合成活动ID="+id+"，已填入保存，开始连打");
+          $("synthActId").value=id; save(); sy.actId=id; state.synth.actId=id;
+          log("自动获取合成活动ID="+id+"，已填入保存，后续合成请求带上");
           return id;
         }
         log("themeInfo有data但没解析到活动id，继续轮询");
@@ -727,7 +727,7 @@ async function synthFetchActId(acc, sy, endTs){
         var nowMs=Date.now();
         if(nowMs-lastLog>5000){ log(path+"："+m+"（继续等开启）"); lastLog=nowMs; }
       }
-      await sleep(/访问频繁|非法请求/.test(m) ? 2500 : 500);
+      await sleep(/访问频繁|非法请求/.test(m) ? 2500 : 1000);
     }catch(e){
       var nowMs2=Date.now();
       if(nowMs2-lastLog>5000){ log("获取活动ID失败："+e.message+"（继续轮询）"); lastLog=nowMs2; }
@@ -755,13 +755,10 @@ async function startSynth(){
     else $("synthCountdown").textContent="合成已结束";
   },500);
   // 提前登录
-  accs.forEach(function(a){ a._synthIds=null; a._synthSelP=null; ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功");}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
+  accs.forEach(function(a){ a._synthIds=null; a._synthSelP=null; ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功"); synthSelect(a, sy).catch(function(){});}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
+  synthFetchActId(accs[0], sy, endD.getTime());
+  log("已武装：后台轮询查活动ID+提前选材料，到点直接连打不等查活动");
   while(synthRunning && Date.now()<startD.getTime()) await sleep(200);
-  if(synthRunning && Date.now()<endD.getTime()){
-    var gotId=await synthFetchActId(accs[0], sy, endD.getTime());
-    sy=state.synth;
-    if(gotId) sy.actId=gotId;
-  }
   if(synthRunning && Date.now()<endD.getTime()){
     log("合成开始连打：每号2路间隔200毫秒，频繁退避2.5秒");
     var jobs=[]; accs.forEach(function(a){ for(var k=0;k<2;k++) jobs.push(synthWorker(a,sy,endD.getTime(),shared)); });
