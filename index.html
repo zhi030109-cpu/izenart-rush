@@ -374,11 +374,11 @@ async function runAccount(acc){
           continue;
         }
         var nowMs=Date.now(); if(e.message!==w._lastErr || nowMs-(w._lastLog||0)>5000){ log(label+" "+e.message+"（连打中）"); w._lastErr=e.message; w._lastLog=nowMs; }
-        await sleep(/访问频繁/.test(e.message) ? 800 : 200);
+        await sleep(/访问频繁|非法请求/.test(e.message) ? 2500 : 400);
       }
     }
     if(allDone){ log(label+" 批量单已全部下单成功，该号停止"); return; }
-    await sleep(200);
+    await sleep(400);
   }
 }
 function syncButtons(){
@@ -394,8 +394,8 @@ async function startAll(){
   running = true; syncButtons();
   try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
   state.watches.forEach(function(w){ w._done=false; w._goods=null; }); accs.forEach(function(a){ a._token=null; a._loginP=null; });
-  log("开始批量下单："+accs.length+"个号，每号3路并发连打，间隔200毫秒"+(state.autoPay ? "，自动支付已开" : "，手动支付")); if(state.autoPay && !state.payPwd) log("警告：已勾自动支付但没填支付密码，将只推链接");
-  var jobs=[]; accs.forEach(function(a){ for(var k=0;k<3;k++) jobs.push(runAccount(a)); });
+  log("开始批量下单："+accs.length+"个号，每号2路并发连打，间隔400毫秒，遇限流自动退避"+(state.autoPay ? "，自动支付已开" : "，手动支付")); if(state.autoPay && !state.payPwd) log("警告：已勾自动支付但没填支付密码，将只推链接");
+  var jobs=[]; accs.forEach(function(a){ for(var k=0;k<2;k++) jobs.push(runAccount(a)); });
   await Promise.all(jobs);
   running = false; syncButtons();
   try{ if(wakeLock) await wakeLock.release(); }catch(e){}
