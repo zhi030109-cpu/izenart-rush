@@ -81,6 +81,15 @@ button:disabled{opacity:.45}
 </section>
 
 <section>
+<h2>4. 自动支付</h2>
+<label style="display:flex;align-items:center;gap:10px;font-size:16px;padding:6px 0">
+<input id="autoPay" type="checkbox" style="width:22px;height:22px"> 锁单成功后自动支付
+</label>
+<input id="payPwd" type="password" inputmode="numeric" placeholder="支付密码（汇付/平台支付密码）">
+<p class="tip">勾选后锁单成功直接带支付密码付款，不用点链接。支付密码只存本机浏览器，不进日志。不勾选则只推支付链接手动付。</p>
+</section>
+
+<section>
 <h2>日志</h2>
 <div id="log"></div>
 <p class="tip warn">抢单时保持页面前台、别锁屏、关 VPN。频繁锁单会阶梯禁购、可能封号。若日志报 Failed to fetch 或 CORS，说明浏览器直连被拦，改用 PC 版抢。</p>
@@ -112,10 +121,13 @@ function load(){
       return s;
     }
   }catch(e){}
-  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:""};
+  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:"", autoPay:false, payPwd:""};
 }
 function save(){
   state.spts = document.getElementById("sptInput").value.trim();
+  var ap=document.getElementById("autoPay"), pp=document.getElementById("payPwd");
+  if(ap) state.autoPay = ap.checked;
+  if(pp) state.payPwd = pp.value;
   localStorage.setItem(LS_KEY, JSON.stringify(state));
 }
 function $(id){ return document.getElementById(id); }
@@ -262,7 +274,7 @@ async function batchPay(order, token){
   }
   var body = {order_id:order.order_id, order_number:order.order_sn, pay_way:"huifu",
               pay_type:4, order_type:10, pay_scene:"H5",
-              returnurl:btoa("/pages/order/payReslut/index"), pay_password:null};
+              returnurl:btoa("/pages/order/payReslut/index"), pay_password:(state.autoPay && state.payPwd) ? state.payPwd : null};
   var resp = await api("POST", "/order/pay/batchdopay", body, token);
   if(ok(resp)){
     var link = extractPay(resp);
@@ -272,8 +284,11 @@ async function batchPay(order, token){
     log("batchdopay失败（"+msgOf(resp)+"），改试doPay");
   }
   resp = await api("POST", "/order/pay/doPay", body, token);
+  log("doPay返回："+JSON.stringify(resp).slice(0,300));
   if(!ok(resp)) throw new Error("doPay失败："+msgOf(resp));
-  return extractPay(resp);
+  var link2 = extractPay(resp);
+  if(!link2 && state.autoPay && state.payPwd) return "BALANCE_PAID";
+  return link2;
 }
 async function batchOrder(w, goods, token){
   if(await sliderCheck(token)) throw new Error("SLIDER_ON");
@@ -379,7 +394,7 @@ async function startAll(){
   running = true; syncButtons();
   try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
   state.watches.forEach(function(w){ w._done=false; w._goods=null; }); accs.forEach(function(a){ a._token=null; a._loginP=null; });
-  log("开始批量下单："+accs.length+"个号，每号3路并发连打，间隔200毫秒");
+  log("开始批量下单："+accs.length+"个号，每号3路并发连打，间隔200毫秒"+(state.autoPay ? "，自动支付已开" : "，手动支付")); if(state.autoPay && !state.payPwd) log("警告：已勾自动支付但没填支付密码，将只推链接");
   var jobs=[]; accs.forEach(function(a){ for(var k=0;k<3;k++) jobs.push(runAccount(a)); });
   await Promise.all(jobs);
   running = false; syncButtons();
@@ -388,7 +403,7 @@ async function startAll(){
 }
 
 function render(){
-  $("sptInput").value = state.spts || "";
+  $("sptInput").value = state.spts || ""; $("autoPay").checked = !!state.autoPay; $("payPwd").value = state.payPwd || "";
   var al = $("accList"); al.innerHTML = "";
   state.accounts.forEach(function(acc, idx){
     var card = document.createElement("div"); card.className = "card";
@@ -455,7 +470,7 @@ $("btnTestPush").onclick = async function(){
   save();
   await wxPush("数字起源抢单测试推送 · "+now()+"\n收到说明微信推送正常", "");
 };
-$("sptInput").onchange = save;
+$("sptInput").onchange = save; $("autoPay").onchange = save; $("payPwd").onchange = save;
 $("btnStart").onclick = startAll;
 $("btnStop").onclick = function(){ running = false; syncButtons(); log("已点停止"); };
 render();
