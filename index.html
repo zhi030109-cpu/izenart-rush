@@ -691,6 +691,51 @@ async function synthWorker(acc, sy, endTs, shared){
     }
   }
 }
+// synthAutoActId: 21:00开启后轮询themeInfo自动获取活动ID
+async function synthFetchActId(acc, sy, endTs){
+  if(sy.actId){ log("活动ID已填 "+sy.actId+"，跳过自动获取直接打"); return sy.actId; }
+  var path=synthMode.capital?"/Synthesis/themeInfo":"/synthesis/themeInfo";
+  log("活动ID为空，轮询 "+path+" 自动获取（合成未开启就继续等）…");
+  var lastLog=0;
+  while(synthRunning && Date.now()<endTs){
+    try{
+      var token=await ensureToken(acc);
+      var body=synthMode.tokenInBody?{token:token}:{};
+      var resp=await api(synthMode.method,path,body,token,{version:"1.1.3"});
+      if(is401resp(resp)){ token=await forceRelogin(acc); if(synthMode.tokenInBody) body={token:token}; resp=await api(synthMode.method,path,body,token,{version:"1.1.3"}); }
+      var d=resp&&resp.data, m=msgOf(resp);
+      if(d){
+        var found=null, firstId=null;
+        (function scan(o){
+          if(!o||typeof o!=="object"||found) return;
+          if(Array.isArray(o)){ o.forEach(scan); return; }
+          var oid=o.id||o.theme_id||o.activity_id;
+          if(oid && !firstId) firstId=oid;
+          var nm=o.name||o.title||o.theme_name||o.target_name||"";
+          if(oid && String(nm).indexOf(sy.target)>=0) found=oid;
+          Object.keys(o).forEach(function(k){ scan(o[k]); });
+        })(d);
+        var id=found||firstId;
+        log(path+" 返回："+JSON.stringify(resp).slice(0,600));
+        if(id){
+          $("synthActId").value=id; save();
+          log("自动获取合成活动ID="+id+"，已填入保存，开始连打");
+          return id;
+        }
+        log("themeInfo有data但没解析到活动id，继续轮询");
+      }else{
+        var nowMs=Date.now();
+        if(nowMs-lastLog>5000){ log(path+"："+m+"（继续等开启）"); lastLog=nowMs; }
+      }
+      await sleep(/访问频繁|非法请求/.test(m) ? 2500 : 500);
+    }catch(e){
+      var nowMs2=Date.now();
+      if(nowMs2-lastLog>5000){ log("获取活动ID失败："+e.message+"（继续轮询）"); lastLog=nowMs2; }
+      await sleep(/访问频繁|非法请求/.test(e.message) ? 2500 : 500);
+    }
+  }
+  return "";
+}
 async function startSynth(){
   save();
   var sy=state.synth;
@@ -712,6 +757,11 @@ async function startSynth(){
   // 提前登录
   accs.forEach(function(a){ a._synthIds=null; a._synthSelP=null; ensureToken(a).then(function(){log(maskPhone(a.phone)+" 合成预登录成功");}).catch(function(e){log(maskPhone(a.phone)+" 合成预登录失败："+e.message+"，开始时重试");}); });
   while(synthRunning && Date.now()<startD.getTime()) await sleep(200);
+  if(synthRunning && Date.now()<endD.getTime()){
+    var gotId=await synthFetchActId(accs[0], sy, endD.getTime());
+    sy=state.synth;
+    if(gotId) sy.actId=gotId;
+  }
   if(synthRunning && Date.now()<endD.getTime()){
     log("合成开始连打：每号2路间隔200毫秒，频繁退避2.5秒");
     var jobs=[]; accs.forEach(function(a){ for(var k=0;k<2;k++) jobs.push(synthWorker(a,sy,endD.getTime(),shared)); });
