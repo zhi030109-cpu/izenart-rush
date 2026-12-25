@@ -43,7 +43,7 @@ button:disabled{opacity:.45}
 <body>
 <header>
 <h1>数字起源市场抢单</h1>
-<p>《小羊&amp;好友重逢》18:00 开启寄售，限价 10 元。账号密码登录，抢到立即取汇付支付链接并微信推送。密码只存本机浏览器。</p>
+<p>《小羊&amp;好友重逢》寄售限价 10 元，批量下单：单价 ¥10 × 数量 10 = ¥100，汇付支付。账号密码登录，下单成功立即取汇付支付链接并微信推送。密码只存本机浏览器。</p>
 </header>
 
 <section id="payBox">
@@ -59,21 +59,18 @@ button:disabled{opacity:.45}
 <input id="accPwd" type="password" placeholder="登录密码">
 <button id="btnAddAcc" style="width:100%">添加账号</button>
 <div id="accList" style="margin-top:12px"></div>
-<p class="tip">每号先点「测登录」确认登录成功、汇付已开通、已实名。汇付提前充值。</p>
+<p class="tip">每号先点「测登录」确认登录成功、汇付已开通、已实名。汇付余额至少备单价×数量（默认 ¥100）。</p>
 </section>
 
 <section>
-<h2>2. 盯单</h2>
+<h2>2. 批量下单</h2>
 <input id="watchName" placeholder="藏品名（与市场页一字不差）" value="小羊&好友重逢">
 <div class="row">
-<input id="watchPrice" type="number" inputmode="decimal" placeholder="最高价（空=不限）" value="10">
-<input id="watchCount" type="number" inputmode="numeric" placeholder="每号抢几个" value="1">
+<input id="watchPrice" type="number" inputmode="decimal" placeholder="购买单价" value="10">
+<input id="watchCount" type="number" inputmode="numeric" placeholder="购买数量" value="10">
 </div>
-<select id="watchMode">
-<option value="specific">指定单（抢最便宜未锁单）</option>
-<option value="fast">快捷单（服务器自动匹配）</option>
-</select>
-<button id="btnAddWatch" style="width:100%">添加盯单</button>
+<p class="tip" id="watchTotal">预计总价 ¥100（单价×数量），汇付余额至少备这么多</p>
+<button id="btnAddWatch" style="width:100%">添加批量单</button>
 <div id="watchList" style="margin-top:12px"></div>
 </section>
 
@@ -107,9 +104,15 @@ var sliderCache = {at:0, data:null};
 function load(){
   try{
     var s = JSON.parse(localStorage.getItem(LS_KEY) || "null");
-    if(s && s.accounts && s.watches) return s;
+    if(s && s.accounts && s.watches){
+      s.watches = s.watches.map(function(w){
+        if(w.price === undefined) return {name:w.name, price:(w.maxPrice===null||w.maxPrice===undefined?10:w.maxPrice), num:10};
+        return w;
+      });
+      return s;
+    }
   }catch(e){}
-  return {accounts:[], watches:[{name:"小羊&好友重逢", maxPrice:10, count:1, mode:"specific"}], spts:""};
+  return {accounts:[], watches:[{name:"小羊&好友重逢", price:10, num:10}], spts:""};
 }
 function save(){
   state.spts = document.getElementById("sptInput").value.trim();
@@ -207,32 +210,6 @@ async function goodsKey(goods, token){
   if(ok(resp) && resp.data && resp.data.key){ goods.key = resp.data.key; return goods.key; }
   return "";
 }
-async function listings(goods, token){
-  var resp = await api("POST", "/market/market/getMarketGoodsListByGoodsId",
-    {id:goods.id, type:2, page:1, sort:"price", order:"asc"}, token);
-  if(!ok(resp)) throw new Error("挂单列表失败："+msgOf(resp));
-  var list = (resp.data && (resp.data.list || resp.data.data)) || [];
-  return Array.isArray(list) ? list : [];
-}
-function priceOf(item){
-  var p = parseFloat(item.price !== undefined ? item.price : item.sale_price);
-  return isNaN(p) ? Infinity : p;
-}
-async function checkPrice(idx){
-  var w = state.watches[idx];
-  var acc = state.accounts.filter(function(a){return a.enabled;})[0] || state.accounts[0];
-  if(!acc){ log("先添加账号再看价（挂单需登录）"); return; }
-  log("查「"+w.name+"」当前价…");
-  try{
-    var token = await login(acc);
-    var goods = await resolveGoods(w.name, token);
-    var list = await listings(goods, token);
-    var free = list.filter(function(x){ return Number(x.status) === 1; })
-                   .sort(function(a,b){ return priceOf(a)-priceOf(b); });
-    if(free.length) log("「"+w.name+"」最便宜未锁 ¥"+priceOf(free[0])+" 编号"+(free[0].collection_code||"-")+"，未锁共"+free.length+"单");
-    else log("「"+w.name+"」暂无未锁单（挂单共"+list.length+"，可能还没开寄售或全被锁）");
-  }catch(e){ log(e.message); }
-}
 async function wxPush(content, url){
   var spts = $("sptInput").value.split(/[,，\s]+/).filter(Boolean);
   if(!spts.length){ log("未填WxPusher SPT，跳过微信推送"); return; }
@@ -247,17 +224,22 @@ async function wxPush(content, url){
     }catch(e){ log("微信推送"+(i+1)+"失败："+e.message); }
   }
 }
-async function sliderCheck(mode, token){
+var _sliderCache=null;
+async function sliderCheck(token){ if(_sliderCache!==null) return _sliderCache; var r=await _sliderCheck(token); _sliderCache=r; return r; }
+async function _sliderCheck(token){
   var nowMs = Date.now();
   if(!sliderCache.data || nowMs - sliderCache.at > 5000){
     var resp = await api("POST", "/index/getConfigV2",
       {key:"fastOrder_check,normal_check"}, token);
     sliderCache = {at:nowMs, data:(resp && resp.data) || {}};
   }
-  var key = mode === "fast" ? "fastOrder_check" : "normal_check";
-  var v = sliderCache.data[key];
-  if(v && typeof v === "object") v = v.value;
-  return String(v) === "1";
+  var keys = ["normal_check", "fastOrder_check"];
+  for(var i=0;i<keys.length;i++){
+    var v = sliderCache.data[keys[i]];
+    if(v && typeof v === "object") v = v.value;
+    if(String(v) === "1") return true;
+  }
+  return false;
 }
 function extractPay(resp){
   var d = (resp && resp.data) || {};
@@ -265,87 +247,79 @@ function extractPay(resp){
   return d.redirect_url || (d.info && d.info.redirect_url) ||
          (d.pay && (d.pay.pay_url || d.pay.url)) || "";
 }
-async function doPay(order, token){
+async function batchPay(order, token){
   var body = {order_id:order.order_id, order_number:order.order_sn, pay_way:"huifu",
-              pay_type:4, order_type:2, pay_scene:"H5",
+              pay_type:4, order_type:10, pay_scene:"H5",
               returnurl:btoa("/pages/order/payReslut/index"), pay_password:null};
-  var resp = await api("POST", "/order/pay/doPay", body, token);
+  var resp = await api("POST", "/order/pay/batchdopay", body, token);
+  if(ok(resp)){
+    var link = extractPay(resp);
+    if(link) return link;
+    log("batchdopay未返回链接（"+msgOf(resp)+"），改试doPay");
+  }else{
+    log("batchdopay失败（"+msgOf(resp)+"），改试doPay");
+  }
+  resp = await api("POST", "/order/pay/doPay", body, token);
   if(!ok(resp)) throw new Error("doPay失败："+msgOf(resp));
   return extractPay(resp);
 }
-async function placeOrder(w, goods, item, token){
-  if(await sliderCheck(w.mode, token))
-    throw new Error("SLIDER_ON");
-  var resp;
-  if(w.mode === "fast"){
-    var key = await goodsKey(goods, token);
-    resp = await api("POST", "/order/pay/fastOrderNew",
-      {goods_id:goods.id, key:key, pay_way:"huifu"}, token);
-  }else{
-    resp = await api("POST", "/order/pay/CreateMarketOrder",
-      {market_goods_id:item.id, pay_way:"huifu", pay_type:4}, token);
-    if(!ok(resp) && Number(resp.code) !== 401 && /pay/i.test(resp.msg||"")){
-      log("指定单数字pay_type被拒（"+msgOf(resp)+"），重试字符串版一次");
-      resp = await api("POST", "/order/pay/CreateMarketOrder",
-        {market_goods_id:item.id, pay_way:"huifu", pay_type:"4"}, token);
-    }
-  }
-  if(!ok(resp)) throw new Error("下单失败："+msgOf(resp));
+async function batchOrder(w, goods, token){
+  if(await sliderCheck(token)) throw new Error("SLIDER_ON");
+  var key = goods._key || await goodsKey(goods, token);
+  var resp = await api("POST", "/order/pay/batchBuy",
+    {price:w.price, num:w.num, key:key, goods_id:goods.id}, token);
+  if(!ok(resp)) throw new Error("批量下单失败："+msgOf(resp));
   var d = resp.data || {};
-  if(!d.order_sn && !d.order_id) throw new Error("下单返回无订单号："+JSON.stringify(resp).slice(0,160));
+  if(!d.order_sn && !d.order_id && !extractPay(resp))
+    throw new Error("批量下单返回无订单号："+JSON.stringify(resp).slice(0,160));
   return d;
 }
-async function onSuccess(acc, w, item, price, order, payUrl){
-  var code = (item && item.collection_code) || "-";
+async function onSuccess(acc, w, order, payUrl){
+  var total = w.price * w.num;
+  var desc = w.name+" ¥"+w.price+"×"+w.num+" 合计¥"+total;
   if(payUrl === "BALANCE_PAID"){
-    $("payText").textContent = w.name+" ¥"+price+" 编号"+code+" 汇付余额已直接扣款，无需再付";
+    $("payText").textContent = desc+" 汇付余额已直接扣款，无需再付";
     $("payLink").style.display = "none";
     $("payBox").style.display = "block";
-    log("抢到并余额扣款："+w.name+" ¥"+price+" 订单"+(order.order_sn||order.order_id));
-    await wxPush("捡漏已余额支付 · "+w.name+" ¥"+price+" · 数字起源\n账号 "+maskPhone(acc.phone)+
-                 "\n编号 "+code+"\n订单 "+(order.order_sn||order.order_id)+"\n时间 "+now(), "");
+    log("批量下单成功并余额扣款："+desc+" 订单"+(order.order_sn||order.order_id));
+    await wxPush("批量下单已余额支付 · "+desc+" · 数字起源\n账号 "+maskPhone(acc.phone)+
+                 "\n订单 "+(order.order_sn||order.order_id)+"\n时间 "+now(), "");
     return;
   }
-  $("payText").textContent = w.name+" ¥"+price+" 编号"+code;
+  $("payText").textContent = desc;
   var a = $("payLink");
   a.href = payUrl; a.style.display = "block";
   $("payBox").style.display = "block";
-  log("抢到！"+w.name+" ¥"+price+" 支付链接："+payUrl);
-  await wxPush("捡漏支付链接 · "+w.name+" ¥"+price+" · 数字起源\n账号 "+maskPhone(acc.phone)+
-               "\n编号 "+code+"\n订单 "+(order.order_sn||order.order_id)+"\n时间 "+now()+
+  log("批量下单成功！"+desc+" 支付链接："+payUrl);
+  await wxPush("捡漏支付链接 · "+desc+" · 数字起源\n账号 "+maskPhone(acc.phone)+
+               "\n订单 "+(order.order_sn||order.order_id)+"\n时间 "+now()+
                "\n点开马上付款", payUrl);
 }
 async function runAccount(acc){
   var label = maskPhone(acc.phone);
   var token;
-  try{ token = await login(acc); log(label+" 登录成功，开始盯单"); }
+  try{ token = await login(acc); log(label+" 登录成功，开始批量下单"); }
   catch(e){ log(label+" "+e.message); return; }
-  var bought = {};
+  var done = {};
   var reloginUsed = false;
   while(running){
     var allDone = true;
     for(var wi=0; wi<state.watches.length && running; wi++){
       var w = state.watches[wi];
-      if((bought[wi]||0) >= w.count) continue;
+      if(done[wi] || w._done) continue;
       allDone = false;
       try{
-        var goods = await resolveGoods(w.name, token);
-        var list = await listings(goods, token);
-        var free = list.filter(function(x){ return Number(x.status) === 1; })
-                       .sort(function(a,b){ return priceOf(a)-priceOf(b); });
-        var target = null;
-        for(var i=0;i<free.length;i++){
-          if(w.maxPrice === null || priceOf(free[i]) <= w.maxPrice){ target = free[i]; break; }
+        if(!w._goods){ w._goods = await resolveGoods(w.name, token); w._goods._key = await goodsKey(w._goods, token); } var goods = w._goods;
+        log(label+" 批量下单「"+w.name+"」¥"+w.price+"×"+w.num+"…");
+        var order = await batchOrder(w, goods, token);
+        done[wi] = true; w._done = true;
+        var payUrl = extractPay({data:order});
+        if(!payUrl){
+          try{ payUrl = await batchPay(order, token); }
+          catch(e3){ log(label+" 已下单但取支付链接失败："+e3.message+"，订单"+(order.order_sn||order.order_id)+"，去App订单里付，不要重复下单"); }
         }
-        if(!target && w.mode !== "fast") continue;
-        var price = target ? priceOf(target) : (w.maxPrice || 0);
-        if(w.mode === "fast" && !target) continue;
-        log(label+" 发现「"+w.name+"」¥"+price+" 编号"+((target&&target.collection_code)||"-")+"，下单中…");
-        var order = await placeOrder(w, goods, target, token);
-        var payUrl = await doPay(order, token);
-        if(!payUrl) throw new Error("doPay未返回支付链接，订单"+(order.order_sn||order.order_id)+"，去App订单里付");
-        bought[wi] = (bought[wi]||0) + 1;
-        await onSuccess(acc, w, target, price, order, payUrl);
+        if(payUrl) await onSuccess(acc, w, order, payUrl);
+        else log(label+" 已下单未拿到链接，订单"+(order.order_sn||order.order_id)+"，去App订单里付");
       }catch(e){
         if(e.message === "SLIDER_ON"){
           log(label+" 滑块校验已开启，停手报警，不硬闯");
@@ -357,12 +331,12 @@ async function runAccount(acc){
           try{ token = await login(acc); }catch(e2){ log(label+" 重登失败："+e2.message); return; }
           continue;
         }
-        log(label+" "+e.message);
-        await sleep(1000);
+        var nowMs=Date.now(); if(e.message!==w._lastErr || nowMs-(w._lastLog||0)>5000){ log(label+" "+e.message+"（连打中）"); w._lastErr=e.message; w._lastLog=nowMs; }
+        await sleep(200);
       }
     }
-    if(allDone){ log(label+" 盯单已抢满，该号停止"); return; }
-    await sleep(1000);
+    if(allDone){ log(label+" 批量单已全部下单成功，该号停止"); return; }
+    await sleep(200);
   }
 }
 function syncButtons(){
@@ -374,14 +348,16 @@ async function startAll(){
   save();
   var accs = state.accounts.filter(function(a){ return a.enabled; });
   if(!accs.length){ log("没有启用的账号，先添加账号"); return; }
-  if(!state.watches.length){ log("没有盯单，先添加盯单"); return; }
+  if(!state.watches.length){ log("没有批量单，先添加批量单"); return; }
   running = true; syncButtons();
   try{ if(navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen"); }catch(e){}
-  log("开始抢购："+accs.length+"个号，盯单"+state.watches.length+"条，每号每1秒轮询");
-  await Promise.all(accs.map(runAccount));
+  state.watches.forEach(function(w){ w._done=false; w._goods=null; });
+  log("开始批量下单："+accs.length+"个号，每号3路并发连打，间隔200毫秒");
+  var jobs=[]; accs.forEach(function(a){ for(var k=0;k<3;k++) jobs.push(runAccount(a)); });
+  await Promise.all(jobs);
   running = false; syncButtons();
   try{ if(wakeLock) await wakeLock.release(); }catch(e){}
-  log("抢购已停止");
+  log("已停止");
 }
 
 function render(){
@@ -411,19 +387,16 @@ function render(){
     var nm = document.createElement("div"); nm.className = "name"; nm.textContent = w.name;
     card.appendChild(nm);
     var sub = document.createElement("div"); sub.className = "sub";
-    sub.innerHTML = '<span class="badge">'+(w.maxPrice===null?"不限价":"最高¥"+w.maxPrice)+
-      '</span><span class="badge">每号'+w.count+'个</span><span class="badge">'+
-      (w.mode==="fast"?"快捷单":"指定单")+"</span>";
+    sub.innerHTML = '<span class="badge">单价¥'+w.price+'</span><span class="badge">数量'+w.num+
+      '</span><span class="badge">合计¥'+(w.price*w.num)+"</span>";
     card.appendChild(sub);
     var ops = document.createElement("div"); ops.className = "ops";
-    var b1 = document.createElement("button"); b1.className = "ghost"; b1.textContent = "看当前价";
-    b1.onclick = function(){ checkPrice(idx); };
     var b2 = document.createElement("button"); b2.className = "danger"; b2.textContent = "删除";
     b2.onclick = function(){ state.watches.splice(idx,1); save(); render(); };
-    ops.appendChild(b1); ops.appendChild(b2); card.appendChild(ops);
+    ops.appendChild(b2); card.appendChild(ops);
     wl.appendChild(card);
   });
-  if(!state.watches.length) wl.innerHTML = '<p class="tip">暂无盯单</p>';
+  if(!state.watches.length) wl.innerHTML = '<p class="tip">暂无批量单</p>';
 }
 $("btnAddAcc").onclick = function(){
   var phone = $("accPhone").value.trim(), pwd = $("accPwd").value;
@@ -436,12 +409,21 @@ $("btnAddAcc").onclick = function(){
 $("btnAddWatch").onclick = function(){
   var name = $("watchName").value.trim();
   if(!name){ log("填藏品名"); return; }
-  var p = $("watchPrice").value.trim();
-  var c = parseInt($("watchCount").value, 10);
-  state.watches.push({name:name, maxPrice:p===""?null:parseFloat(p),
-                      count:isNaN(c)||c<1?1:c, mode:$("watchMode").value});
-  save(); render(); log("已添加盯单「"+name+"」");
+  var price = parseFloat($("watchPrice").value);
+  var num = parseInt($("watchCount").value, 10);
+  if(isNaN(price) || price <= 0){ log("填购买单价"); return; }
+  if(isNaN(num) || num < 1){ log("填购买数量"); return; }
+  state.watches.push({name:name, price:price, num:num});
+  save(); render(); log("已添加批量单「"+name+"」¥"+price+"×"+num+" 合计¥"+(price*num));
 };
+function syncTotal(){
+  var price = parseFloat($("watchPrice").value), num = parseInt($("watchCount").value, 10);
+  $("watchTotal").textContent = (isNaN(price)||isNaN(num)) ? "预计总价 单价×数量，汇付余额至少备这么多"
+    : "预计总价 ¥"+(price*num)+"（单价×数量），汇付余额至少备这么多";
+}
+$("watchPrice").oninput = syncTotal;
+$("watchCount").oninput = syncTotal;
+syncTotal();
 $("btnTestPush").onclick = async function(){
   save();
   await wxPush("数字起源抢单测试推送 · "+now()+"\n收到说明微信推送正常", "");
@@ -450,7 +432,7 @@ $("sptInput").onchange = save;
 $("btnStart").onclick = startAll;
 $("btnStop").onclick = function(){ running = false; syncButtons(); log("已点停止"); };
 render();
-log("页面就绪。先加账号测登录，再测推送，最后开始抢购。");
+log("页面就绪。批量下单默认单价¥10×数量10=¥100。先加账号测登录，再测推送，最后开始抢购。");
 </script>
 </body>
 </html>
