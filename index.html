@@ -280,13 +280,14 @@ async function goodsKey(goods, token){
   if(ok(resp) && resp.data && resp.data.key){ goods.key = resp.data.key; return goods.key; }
   return "";
 }
+function wxCard(t,url){var lines=String(t).split('\n');var title=lines[0].replace(/\//g,'');var rows=lines.slice(1).map(function(l){return '<p style="margin:6px 0;color:#333">'+l.replace(/\//g,'')+'</p>'}).join('');return '<div style="border:1px solid #eee;border-radius:12px;padding:16px"><h3 style="color:#7b2d8b;margin:0 0 10px">'+title+'</h3>'+(url?'<p><a href="'+url+'" style="background:#7b2d8b;color:#fff;padding:8px 16px;border-radius:20px;text-decoration:none">查看链接</a></p>':'')+rows+(url?'<p>支付链接 <a href="'+url+'">点此支付</a></p>':'')+'<p style="color:#888">'+new Date().toLocaleString()+'</p></div>';}
 async function wxPush(content, url){
   var spts = $("sptInput").value.split(/[,，\s]+/).filter(Boolean);
   if(!spts.length){ log("未填WxPusher SPT，跳过微信推送"); return; }
   var safe = content.replace(/\//g, " ");
   for(var i=0;i<spts.length;i++){
     var u = "https://wxpusher.zjiecode.com/api/send/message/" + spts[i] + "/" +
-            encodeURIComponent(safe) + (url ? "?url=" + encodeURIComponent(url) : "");
+            encodeURIComponent(wxCard(content,url)) + (url ? "?url=" + encodeURIComponent(url) : "");
     try{
       var r = await fetch(u);
       var j = await r.json().catch(function(){ return {}; });
