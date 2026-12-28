@@ -252,6 +252,8 @@ async function testLogin(idx){
   }catch(e){ log(maskPhone(acc.phone)+" "+e.message); }
 }
 
+function decodeEnt(t){return String(t==null?"":t).replace(/&lt;/gi,"<").replace(/&gt;/gi,">").replace(/&quot;/gi,'"').replace(/&#0?39;|&apos;/gi,"'").replace(/&nbsp;/gi," ").replace(/&#(\d+);/g,function(m,c){return String.fromCharCode(+c);}).replace(/&#x([0-9a-f]+);/gi,function(m,c){return String.fromCharCode(parseInt(c,16));}).replace(/&amp;/gi,"&");}
+function normName(s){return decodeEnt(s).replace(/[\s\u3000]+/g,"").toLowerCase();}
 async function resolveGoods(name, token){
   if(goodsCache[name]) return goodsCache[name];
   for(var page=1; page<=10; page++){
@@ -263,7 +265,7 @@ async function resolveGoods(name, token){
     for(var i=0;i<list.length;i++){
       var g = list[i];
       var gname = g.name || g.goods_name || g.title || "";
-      if(gname === name){
+      if(normName(gname) === normName(name)){
         var found = {id:g.id || g.goods_id, key:g.key || "", name:gname,
                      floor:g.min_price !== undefined ? g.min_price : g.price};
         goodsCache[name] = found;
